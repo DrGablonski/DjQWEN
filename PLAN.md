@@ -29,7 +29,7 @@ Prioritäten: **M** = muss in v1 (Minimum Complete Product) · **S** = soll, kom
 | A7 | S | ReplayGain / Sound Check | Titel aus Jellyfin und YouTube-Downloads fühlen sich gleich laut an (Lautheitsmessung beim Import in den Cache-Index, Glättung im Mix-Loop). |
 | A8 | S | Sleep-Timer | „Stop in 30 min“ – auch per Spracheingabe („DjQwen, schluss in einer halben Stunde“). |
 | A9 | S | Mitteiligungen | macOS-Notification bei neuem Titel (abschaltbar), mit Cover; nie bei jedem Autoplay-Song spammen (Threshold). |
-| A10 | S | Weck-Radio | Aufgeweckter Wecker um X Uhr: Radio geht an, DjQwen macht Morgen-Ansage (Datum, Wetter, Kalender grob – via optionale API-Tools), spielt danach Locker-Musik. |
+| A10 | S | Weck-Radio | DjQwen startet Musik um Weckzeit (Radio aus Playlist/Queue, sanft hochfahrend). Bewusst **ohne** Morgen-Ansage (entschieden) – DjQwen weckt nur mit Musik. |
 | A11 | C | Equalizer | Einfacher 5-Band-EQ (Biquads im Mix-Loop), Presets; erst wenn A7 nicht reicht. |
 | A12 | C | Mini-Schwebefenster | Abnehmbares Now-Playing-Kärtchen (Cover animiert zum Beat) – nutzt die Audioanalyse aus dem Player. |
 
@@ -72,7 +72,7 @@ Prioritäten: **M** = muss in v1 (Minimum Complete Product) · **S** = soll, kom
 | D6 | S | Zurufe mitten im Song | Wie im Vorbild (`ZURUF_ENABLED`), aber Texte vom LLM generiert und an Song-Events gekoppelt (Drop-Erkennung ist im Player schon drin). Abschalbar, Abstand konfigurierbar. |
 | D7 | S | DJ-Gedächtnis | SQLite-Statistik (meistgehörte Interpreten, Abwesenheit „seit 3 Wochen nicht gehört“) als Kontext für Vorschläge und Moderation („Das ist lange her – was geht?“). |
 | D8 | S | Persona-Editor | Einstellbares System-Prompt, Name, Sprachstil pro Profil; „sprich kurz/lang/deutsch/flapsig“. |
-| D9 | C | Morgen-Ansage | Zu A10: LLM baut aus Zeit + optionalen Tools (Wetter-API/Kalender-Datei) ein kurzes Briefing. Tools sind standardmäßig aus, damit keine fremde API Pflicht ist. |
+| D9 | C | Morgen-Ansage *(zurückgestellt)* | Wecken nur mit Musik (entschieden); falls später doch gewünscht: LLM-Briefing aus Zeit + optionalen Tools (Wetter/Kalender), standardmäßig aus. |
 | D10 | C | Sprachaufnahme | Mikro-Knopf am „Frag DjQwen“-Feld, lokal transkribiert (z. B. whisper.cpp), damit der DJ auch gesprochen Befehle bekommt. |
 | D11 | C | ListenBrainz/Scrobbling | Play-Verlauf an Selbstbau-Scrobbler (Maloja/ListenBrainz) melden – Homelab-Nice-to-have. |
 
@@ -92,7 +92,7 @@ Prioritäten: **M** = muss in v1 (Minimum Complete Product) · **S** = soll, kom
 | ID | Priorität | Feature | Beschreibung |
 |----|---|---------|--------------|
 | F1 | M | Menüleiste-Icon | Immer da: Cover + mitlaufender Titel, Play/Pause/Skip/Prev, Lautstärke, „Frag DjQwen…“, DJ-Modus an/aus, Einstellungen, „DjQwen starten/beenden“. App-Fenster lässt sich ganz schließen – Steuerung bleibt über die Menüleiste möglich. |
-| F2 | M | Hauptfenster – Now Playing | Großes Cover, Titel/Interpret/Album, Fortschrittsbalken (Seek), ±10 s, Loop/Shuffle, Lautstärke, Crossfade-Regler, Quellen-Badge, optional Bär/Cover-Visual (G1). |
+| F2 | M | Hauptfenster – Now Playing | Großes Cover, Titel/Interpret/Album, Fortschrittsbalken (Seek), ±10 s, Loop/Shuffle, Lautstärke, Crossfade-Regler, Quellen-Badge; Visual nach Vorbild: Bär-DJ (G1, auf Cover/Spektrum abwählbar). |
 | F3 | M | Hauptfenster – Queue & Suche | Tabs/Seiten: Queue (ziehen zum Sortieren), „Frag DjQwen“, Jellyfin-Browse (Künstler/Alben/Playlists), Suchfeld mit Treffern („Jetzt“, „Als Nächstes“, „Hinten an“), Cache-Verwaltung, Playlists/Favoriten, Verlauf/Statistik. |
 | F4 | M | Einstellungen-Assistent | Erster Start: 3 Schritte (Jellyfin → LLM-Profil → Audioausgabe), dann frei unter „Einstellungen“: Server/Keys (Schlüsselbund), Quellen-Reihenfolge, Cache-Limit, Fades, TTS-Voice, Autostart, Hotkeys. |
 | F5 | M | Design | Dunkles/macOS-Modus-followendes UI (Vorbild-Dashboard modernisiert), Cover-Farbverläufe, Tastatur: Leertaste Play/Pause in der App, ⌘-Hotkeys wie Spotify. |
@@ -105,7 +105,7 @@ Prioritäten: **M** = muss in v1 (Minimum Complete Product) · **S** = soll, kom
 
 | ID | Priorität | Feature | Beschreibung |
 |----|---|---------|--------------|
-| G1 | S | Bär-Visual | Optionales Fenster-Visual: die vorgerenderten Bär-Loops des Vorbilds (Blender-Pipeline `tools/baer3d`, gedacht für „baer-qwen“-Paket) oder Cover+Spektrum als Default. Nie Pflicht für Wiedergabe. |
+| G1 | S | Bär-Visual | **Standard-Look wie im Original:** Der eingebaute Bär-DJ am Pult (Bär-Loops, LED-Wand, Equalizer aus dem laufenden Audio, `baer.py` + `baer_assets` aus dem Vorbild) läuft im App-Fenster statt eines Streams. Später optional: eigenes „baer-qwen“-3D-Paket via `tools/baer3d` (Blender). Abwählbar auf Cover/Spektrum; Wiedergabe funktioniert immer auch ganz ohne Visual. |
 | G2 | M | Self-Test | „Diagnose“-Knopf (wie `--check` im Vorbild): Jellyfin erreichbar?, LLM antwortet?, Piper ok?, Audio-Gerät ok?, yt-dlp-Testdownload? – mit grünen/roten Punkten im Einstellungs-Tab. |
 | G3 | M | Sidecar-Überwachung | Tauri startet/stoppt den Python-Core, startet ihn mit Backoff neu, UI zeigt Verbindungsstatus; Core schreibt Rotations-Logs nach `~/Library/Logs/DjQwen/`. |
 | G4 | M | Sichere Ablage | API-Keys/Jellyfin-Token im macOS-Schlüsselbund (Tauri-Stronghold oder `security`-CLI), Einstellungen als JSON unter Application Support. |
@@ -176,15 +176,15 @@ cache_stats(track_id, plays, last_played)                   -- für DJ-Gedächtn
 - Video-Ausgabe an externes Display / Chromecast / Voll-Bearbeitung.
 - Spotify-Import/-Connect, DSP-Ketten, Cross-Device-AirPlay-Steuerung.
 
-## 9. Risiken & offene Punkte
+## 9. Risiken & entschiedene offene Punkte
 
-| Punkt | Stand / Frage an dich |
+| Punkt | Stand |
 |---|---|
-| Lizenz des Vorbilds | Keine LICENSE-Datei im Repo → vor Code-Übernahme Autor fragen (Kopier-Check). |
+| Lizenz des Vorbilds | **Entschieden:** Code wird ohne Nachfrage übernommen (Repo privat/lokal); Quellenangabe musikbotmatrix + Autor bleibt der Fairness halber in der README. |
 | YouTube-Blocking (403/Cookies) | Gegenmaßnahmen wie im Vorbild (Client-Wahl, Cookie-Datei). Test in M3 mit deiner Heim-IP. |
 | Jellyfin-Formate | Direct Play nur bei Mac-tauglichen Codecs, sonst Jellyfin-Transcoding; Einstellung „Bevorzuge Direct Play“+Fallback-Regel. |
 | PyAV/FFmpeg + Piper in .app | M5: PyInstaller/Nuitka-Bundle, Piper-Voice + ARM64-Binary rein; auf dem Mac schon vorhanden → gutes Testbett. |
-| „DJ offline“- UX | Wenn LLM down: Templates – sind die als Notpfad okay, oder soll DjQwen dann lieber ganz still sein? |
-| Bär behalten? | Eigenes „baer-qwen“-3D-Paket (Blender steht im Repo) als dj-eigene Figur bauen – oder reicht Cover/Spektrum-Visual? |
-| Weck-Radio A10 | Soll der Wecker wirklich DjQwen mit Morgen-Ansage sein (dann M6), oder nur Musik? |
-| Song-Länge | Vorbild-Limit `MAX_SONG_SECONDS=600` – für ganze Alben/Long-Sets als Radio-Saat hochsetzen oder per Quelle getrennt? |
+| „DJ offline“- UX | **Entschieden:** Template-Texte wie im Vorbild ansagen, Badge „DJ offline“ in der App – nie plötzlich still. |
+| DJ-Avatar | **Entschieden:** Look wie im Original – eingebauter Bär-DJ als Standard-Visual (G1); 3D-Paket „baer-qwen“ später optional. |
+| Weck-Radio A10 | **Entschieden:** nur Musik, keine Morgen-Ansage (D9 zurückgestellt). |
+| Song-Länge | Vorbild-Limit `MAX_SONG_SECONDS=600` – für ganze Alben/Long-Sets als Radio-Saat hochsetzen oder per Quelle getrennt? (kleine Stellschraube, Default: aus für Jellyfin, 600 s für YouTube) |
