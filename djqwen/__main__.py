@@ -86,8 +86,42 @@ def diagnose() -> bool:
     return ok
 
 
-async def _serve(cfg) -> None:  # M1: Fullstack (Spieler + Dashboard + lokaler Ausgang)
-    raise SystemExit("Noch nicht umgesetzt (M1): Wiedergabe-Daemon.")
+async def _serve(cfg, *, no_audio: bool = False, port: int | None = None) -> None:
+    """Daemon: Kern starten, API/Dashboard ausliefern, bis Strg-C kommt."""
+    from . import api
+    from .core import Core
+
+    core = Core(cfg)
+    await core.start(skip_audio=no_audio)
+    runner = await api.serve(core, port=port or cfg.web_port)
+    print(f"DjQwen läuft: http://127.0.0.1:{port or cfg.web_port} "
+          f"(Audio: {'aus' if no_audio else 'an'})")
+    try:
+        await asyncio.Event().wait()  # bis SIGINT
+    finally:
+        await runner.cleanup()
+        await core.stop()
+
+
+async def _play(cfg, query: str, *, no_audio: bool = False) -> None:
+    """Einmal Musik abspielen (CLI), ende wenn der Titel durch ist."""
+    from .core import Core
+
+    core = Core(cfg)
+    await core.start(skip_audio=no_audio)
+    done: asyncio.Future = asyncio.get_running_loop().create_future()
+
+    async def on_event(typ: str, data: dict) -> None:
+        if typ in ("track-end", "queue-empty", "missing") and not done.done():
+            done.set_result(typ)
+
+    core.add_listener(on_event)
+    try:
+        track = await core.play_query(query)
+        print(f"Spiele: {track.title} ({track.key})")
+        await done  # bis das Stueck durch ist
+    finally:
+        await core.stop()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -96,7 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command")
     p_play = sub.add_parser("play", help="Titel suchen und abspielen (M1)")
     p_play.add_argument("query", nargs="+")
-    sub.add_parser("serve", help="Daemon mit Dashboard starten (M1)")
+    p_play.add_argument("--no-audio", action="store_true", help="ohne Soundkarte testen")
+    p_serve = sub.add_parser("serve", help="Daemon mit Dashboard starten (M1)")
+    p_serve.add_argument("--no-audio", action="store_true", help="ohne Soundkarte testen")
+    p_serve.add_argument("--port", type=int, default=None, help="API-Port (Standard: Konfiguration)")
     args = parser.parse_args(argv)
 
     if args.diag:
@@ -111,10 +148,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Konfiguration: {exc}", file=sys.stderr)
             return 1
         try:
-            asyncio.run(_serve(cfg))
-        except SystemExit as exc:
-            print(exc.code)
-            return 0 if str(exc.code).startswith("Noch nicht") else 1
+            if args.command == "serve":
+                asyncio.run(_serve(cfg, no_audio=args.no_audio, port=args.port))
+            else:
+                asyncio.run(_play(cfg, " ".join(args.query), no_audio=args.no_audio))
+        except KeyboardInterrupt:
+            pass
         return 0
 
     parser.print_help()

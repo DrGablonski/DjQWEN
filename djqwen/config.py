@@ -168,6 +168,11 @@ class Config:
     def has_jellyfin(self) -> bool:
         return bool(self.jellyfin_url and self.jellyfin_api_key)
 
+    @property
+    def jellyfin_available(self) -> bool:
+        """Konfiguriert? (Ob der Server erreichbar ist, prueft JellyfinClient.available.)"""
+        return self.has_jellyfin()
+
     def resolved_video_format(self) -> str:
         if self.video_format:
             return self.video_format
@@ -179,6 +184,11 @@ class Config:
         )
 
     # ---------------------------------------------------------------- load
+    @classmethod
+    def load(cls) -> "Config":
+        """Konfiguration aus Umgebungsvariablen (Alias fuer from_env)."""
+        return cls.from_env()
+
     @classmethod
     def from_env(cls) -> "Config":
         return cls(
