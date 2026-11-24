@@ -1,15 +1,20 @@
 """SQLite-Speicher für Titel-Metadaten und Warteschlange.
 
-Musikdateien werden NIE aufbewahrt: Jede Datei liegt nur während der Wiedergabe
-in ``tmp_dir`` und wird danach gelöscht. Jede Wiedergabe lädt neu herunter.
-In der Datenbank stehen nur Titel, URL und Länge.
+Neu seit dem Mac-Port (C2/C3): Dateien werden NICHT mehr nach jeder Wiedergabe
+gelöscht. Fertige Downloads liegen dauerhaft im Musik-Cache (siehe ``cache.py``)
+und werden daraus wieder abgespielt. Diese Klasse führt nur noch die Metadaten
+(Titel, URL, Länge), die Warteschlange, Playlists, Favoriten und Statistiken.
+
+``set_file`` / ``release_file`` melden lediglich, ob (und wo) gerade eine
+abspielbare Datei zum Titel bekannt ist – gelöscht wird hier nichts. Der
+flüchtige Arbeitsordner ``tmp_dir`` wird beim Start geleert (Reste eines
+Absturzes); der Cache-Ordner selbst bleibt immer bestehen.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import re
 import shutil
 import sqlite3
 import threading
@@ -53,13 +58,6 @@ CREATE TABLE IF NOT EXISTS favorites (
     added_at  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user, track_key)
 );
-CREATE TABLE IF NOT EXISTS hot (
-    track_key TEXT PRIMARY KEY,
-    downloads INTEGER NOT NULL DEFAULT 0,
-    last_used INTEGER NOT NULL DEFAULT 0,
-    path      TEXT NOT NULL DEFAULT '',
-    video     INTEGER NOT NULL DEFAULT 0
-);
 CREATE TABLE IF NOT EXISTS settings (
     name  TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
@@ -72,6 +70,10 @@ CREATE TABLE IF NOT EXISTS plays (
     played_at INTEGER NOT NULL DEFAULT 0
 );
 """
+# Die frühere `hot`-Tabelle (hot_dir/hot_after) gibt es nicht mehr: das
+# Übernehmen in eine Alt-DB gestört hat und dort nichts mehr gelöscht wird,
+# wird sie bei existierenden Datenbanken stillschweigend hingenommen.
+LEGACY_DROP = ("DROP TABLE IF EXISTS hot",)
 
 
 @dataclass
@@ -82,7 +84,7 @@ class Track:
     duration: float = 0.0
     uploader: str = ""
     added_at: int = 0
-    abs_path: str = ""  # nur gesetzt, solange die Datei für die Wiedergabe existiert
+    abs_path: str = ""  # nur gesetzt, solange eine Datei zum Abspielen bekannt ist
 
     @property
     def playable(self) -> bool:
@@ -90,31 +92,23 @@ class Track:
 
 
 class TrackStore:
-    def __init__(self, db_path: str, tmp_dir: str, *legacy_dirs: str,
-                 hot_dir: str = "", hot_after: int = 5, hot_days: float = 3.0,
-                 keep_dirs: tuple[str, ...] = ()) -> None:
+    def __init__(self, db_path: str, tmp_dir: str = "") -> None:
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         self.tmp_dir = tmp_dir
-        # Eigene Ordner (z. B. Radio): Dateien darin werden nie geloescht.
-        self.keep_dirs = tuple(os.path.abspath(d) for d in keep_dirs if d)
-        self.hot_dir = hot_dir if hot_after > 0 else ""
-        self.hot_after = hot_after
-        self.hot_seconds = int(hot_days * 86400)
         self._lock = threading.RLock()
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        for stmt in LEGACY_DROP:
+            self.db.execute(stmt)
         self.db.commit()
         self._tracks: dict[str, Track] = {}
-        # Alles Gespeicherte aus früheren Versionen (cache/, library/) und
-        # Reste eines Absturzes wegräumen.
-        for directory in (tmp_dir, *legacy_dirs):
-            shutil.rmtree(directory, ignore_errors=True)
-        os.makedirs(tmp_dir, exist_ok=True)
-        if self.hot_dir:
-            os.makedirs(self.hot_dir, exist_ok=True)
+        # Absturzreste im Arbeitsordner wegräumen – fertige Dateien liegen im
+        # Cache (cache.py) und werden hier niemals angefasst.
+        if self.tmp_dir:
+            shutil.rmtree(self.tmp_dir, ignore_errors=True)
+            os.makedirs(self.tmp_dir, exist_ok=True)
         self._load()
-        self.prune_hot()
 
     def _load(self) -> None:
         with self._lock:
@@ -153,113 +147,22 @@ class TrackStore:
 
     # ------------------------------------------------------- Dateien
     def set_file(self, key: str, path: str) -> None:
+        """Merkt die abspielbare Datei des Titels (meist sein Cache-Pfad)."""
         with self._lock:
             self._tracks[key].abs_path = path
 
-    # ------------------------------------------------- oft gespielt: behalten
-    def _in_hot(self, path: str) -> bool:
-        return bool(self.hot_dir) and os.path.dirname(os.path.abspath(path)) == os.path.abspath(self.hot_dir)
-
-    def _in_keep(self, path: str) -> bool:
-        full = os.path.abspath(path)
-        return any(full.startswith(d + os.sep) for d in self.keep_dirs)
-
-    def hot_path(self, key: str, want_video: bool = False) -> str | None:
-        """Gemerkte Datei des Titels (und Nutzung vermerken), sonst None. Ohne Video reicht jede Datei."""
-        if not self.hot_dir:
-            return None
-        with self._lock:
-            row = self.db.execute("SELECT path, video FROM hot WHERE track_key = ?", (key,)).fetchone()
-            if row is None or not row["path"] or not os.path.exists(row["path"]):
-                return None
-            if want_video and not row["video"]:
-                return None
-            self.db.execute("UPDATE hot SET last_used = ? WHERE track_key = ?", (now_int(), key))
-            self.db.commit()
-            return row["path"]
-
-    def note_download(self, key: str, video: bool = False) -> int:
-        """Zaehlt einen echten Download; gibt die bisherige Anzahl zurueck."""
-        with self._lock:
-            self.db.execute(
-                """INSERT INTO hot (track_key, downloads, last_used, video) VALUES (?,1,?,?)
-                   ON CONFLICT(track_key) DO UPDATE SET downloads = downloads + 1, last_used = excluded.last_used""",
-                (key, now_int(), int(video)))
-            self.db.commit()
-            return int(self.db.execute("SELECT downloads FROM hot WHERE track_key = ?", (key,)).fetchone()[0])
-
-    def _keep_hot(self, key: str, path: str) -> bool:
-        """Datei nach der Wiedergabe behalten, wenn der Titel oft genug geladen wurde."""
-        if not self.hot_dir or self._in_hot(path) or not os.path.exists(path):
-            return False
-        with self._lock:
-            row = self.db.execute("SELECT downloads, video FROM hot WHERE track_key = ?", (key,)).fetchone()
-            if row is None or row["downloads"] < self.hot_after:
-                return False
-            dest = os.path.join(self.hot_dir, re.sub(r"[^\w.-]", "_", key) + os.path.splitext(path)[1])
-            try:
-                shutil.move(path, dest)
-            except OSError:
-                log.warning("Titel %s lässt sich nicht merken", key, exc_info=True)
-                return False
-            self.db.execute("UPDATE hot SET path = ?, last_used = ? WHERE track_key = ?",
-                            (dest, now_int(), key))
-            self.db.commit()
-            return True
-
-    def prune_hot(self) -> int:
-        """Gemerkte Titel loeschen, die laenger als hot_days nicht gespielt wurden. Gibt die Anzahl zurueck."""
-        if not self.hot_dir:
-            return 0
-        n = 0
-        with self._lock:
-            cutoff = now_int() - self.hot_seconds
-            for row in self.db.execute("SELECT track_key, path, last_used FROM hot WHERE path != ''").fetchall():
-                if row["last_used"] < cutoff or not os.path.exists(row["path"]):
-                    try:
-                        os.remove(row["path"])
-                    except FileNotFoundError:
-                        pass
-                    # Zaehler beginnt von vorn: ein Titel muss sich den Platz neu verdienen
-                    self.db.execute("UPDATE hot SET path = '', downloads = 0 WHERE track_key = ?",
-                                    (row["track_key"],))
-                    n += 1
-            self.db.commit()
-            known = {r["path"] for r in self.db.execute("SELECT path FROM hot WHERE path != ''")}
-        for name in os.listdir(self.hot_dir):       # Waisen (z. B. nach Absturz) wegraeumen
-            full = os.path.join(self.hot_dir, name)
-            if full not in known:
-                try:
-                    os.remove(full)
-                except OSError:
-                    pass
-        return n
-
     def release_file(self, key: str) -> None:
-        """Datei des Titels löschen (nach der Wiedergabe oder bei Abbruch)."""
+        """Wiedergabe beenden: Datei bleibt im Cache liegen, nur der Hinweis
+        wird entfernt – ``playable`` wird dadurch False, die Datei nicht weg."""
         with self._lock:
             track = self._tracks.get(key)
-            if track is None or not track.abs_path:
-                return
-            path, track.abs_path = track.abs_path, ""
-        if self._in_keep(path) or self._in_hot(path) or self._keep_hot(key, path):
-            return
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        # yt-dlp-Nebendateien (.part, .ytdl, ...) mit gleichem Stamm
-        stem = os.path.splitext(os.path.basename(path))[0]
-        for name in os.listdir(self.tmp_dir):
-            if name.startswith(stem):
-                try:
-                    os.remove(os.path.join(self.tmp_dir, name))
-                except OSError:
-                    pass
+            if track is not None:
+                track.abs_path = ""
 
     def release_all(self) -> None:
-        for key in list(self._tracks):
-            self.release_file(key)
+        with self._lock:
+            for track in self._tracks.values():
+                track.abs_path = ""
 
     # ------------------------------------------------------------ Abfragen
     def get(self, key: str) -> Track | None:
@@ -308,7 +211,7 @@ class TrackStore:
 
     # ------------------------------------------------------------ Playlists
     # Eine Playlist ist nur eine geordnete Liste von Titel-Schluesseln; die
-    # Metadaten (Titel, URL) stehen wie immer in ``tracks``. Dateien gibt es nie.
+    # Metadaten (Titel, URL) stehen wie immer in ``tracks``.
     def _playlist_id(self, name: str) -> int | None:
         row = self.db.execute("SELECT id FROM playlists WHERE name = ?", (name,)).fetchone()
         return None if row is None else int(row["id"])

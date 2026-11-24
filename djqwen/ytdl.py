@@ -1,4 +1,9 @@
-"""yt-dlp: Suche, Metadaten, Download. Alles blocking – über Executor aufrufen."""
+"""yt-dlp: Suche, Metadaten, Download. Alles blocking – über Executor aufrufen.
+
+Downloads sind dauerhaft: ``download`` erst prüft zuerst den ``SongCache``
+(Treffer = Datei ist sofort spielbar, kein Netzwerk), lädt sonst in
+``tmp_dir`` und verschiebt die fertige Datei in den Cache (C2/C3).
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,7 @@ from typing import Optional
 
 import yt_dlp
 
+from .cache import SongCache
 from .config import Config
 from .util import is_url
 
@@ -140,8 +146,10 @@ class Resolved:
 
 
 class MediaResolver:
-    def __init__(self, cfg: Config) -> None:
+    def __init__(self, cfg: Config, cache: SongCache | None = None) -> None:
         self.cfg = cfg
+        # Ohne vorgegebenen Index: eigener, Standard-maessig im cache_dir.
+        self.cache = cache if cache is not None else SongCache(cfg.cache_dir, cfg.cache_max_mb)
 
     # ------------------------------------------------------------ Optionen
     def _base_opts(self) -> dict:
@@ -326,8 +334,23 @@ class MediaResolver:
         )
 
     # ----------------------------------------------------------- Download
-    def download(self, resolved: Resolved, want_video: bool, dest_dir: str) -> str:
-        """Lädt den Titel und gibt den fertigen Dateipfad zurück."""
+    def cached(self, key: str, want_video: bool = False) -> str | None:
+        """Datei aus dem Dauer-Cache, wenn vorhanden – sonst None (muss laden).
+
+        Mit Video-Anspruch treffen nur Dateien mit echten Videodaten."""
+        return self.cache.lookup(key, want_video)
+
+    def download(self, resolved: Resolved, want_video: bool, dest_dir: str = "") -> str:
+        """Gibt die fertige Datei zurück: aus dem Cache oder frisch geladen.
+
+        Frisch geladene Dateien landen nicht mehr im flüchtigen Ordner: Sie
+        werden nach ``cache_dir`` verschoben und wiederverwendet, bis der
+        Cache aufräumt (LRU) oder der Titel gelöscht wird."""
+        hit = self.cache.lookup(resolved.key, want_video)
+        if hit:
+            log.info("Aus dem Cache: %s", os.path.basename(hit))
+            return hit
+        dest_dir = dest_dir or self.cfg.tmp_dir
         os.makedirs(dest_dir, exist_ok=True)
         stem = _SAFE.sub("_", resolved.key)[:120]
         opts = self._base_opts()
@@ -361,7 +384,15 @@ class MediaResolver:
             if not candidates:
                 raise MediaError("Download wurde beendet, aber keine Datei gefunden.")
             path = candidates[0]
-        log.info("Heruntergeladen: %s (%.1f MB)", os.path.basename(path),
+        # Echtes Video hat nur, wer ein Video-Container-Ladegerät benutzt hat
+        # (bei reiner Audio-Datei mit eingebettetem Coverbild wäre "Video" falsch).
+        real_video = want_video and os.path.splitext(path)[1].lower() in (".mkv", ".webm", ".mp4")
+        # In den Dauer-Cache übernehmen (verschieben); dabei räumt der Index
+        # nach Bedarf auf, damit cache_max_mb nie dauerhaft überschritten wird.
+        path = self.cache.add(resolved.key, path, title=resolved.title,
+                              artist=resolved.uploader, source=_source_of(resolved.key),
+                              video=real_video)
+        log.info("Heruntergeladen und gecacht: %s (%.1f MB)", os.path.basename(path),
                  os.path.getsize(path) / 1e6)
         return path
 
@@ -371,6 +402,11 @@ class MediaResolver:
 
     async def download_async(self, resolved: Resolved, want_video: bool, dest_dir: str) -> str:
         return await asyncio.to_thread(self.download, resolved, want_video, dest_dir)
+
+
+def _source_of(key: str) -> str:
+    """Anbieter-Kuerzel aus dem Titel-Schluessel (`youtube:abc` -> `youtube`)."""
+    return key.split(":", 1)[0].lower()
 
 
 def _clean(exc: Exception) -> str:
