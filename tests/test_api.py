@@ -80,6 +80,8 @@ async def test_core_status_fields_without_audio(tmp_path):
         assert st["state"] == "stopped" and st["track"] is None
         assert st["audio_ok"] is False and st["jellyfin"] is False
         assert isinstance(st["cache_bytes"], int) and st["queue"] == []
+        assert isinstance(st["baer"], bool) and st["baer"] is False   # ohne Video/Publikum
+        assert isinstance(st["bpm"], (int, float)) and st["bpm"] == 0  # Beat-Uhr kennt nichts
     finally:
         await core.stop()
 
@@ -172,6 +174,7 @@ async def test_websocket_pushes_status_and_events(tmp_path):
         async with client.ws_connect("/events") as ws:
             first = json.loads((await ws.receive(timeout=5)).data)
             assert first["type"] == "status" and first["state"] == "stopped"
+            assert "bpm" in first and isinstance(first["baer"], bool)  # aus gleicher Quelle
 
             await core.play_key(key)
             seen_events = set()
@@ -182,6 +185,43 @@ async def test_websocket_pushes_status_and_events(tmp_path):
                     if msg["event"] == "queue-empty":
                         break
             assert "queue-empty" in seen_events
+    finally:
+        await client.close()
+        await core.stop()
+
+
+async def test_baer_jpg_endpoint(tmp_path):
+    """Ohne fliessendes Video ist deterministisch kein Baer-Bild da -> 404.
+
+    Akzeptiert wird zusaendlich ein 200 mit echtem JPEG, falls der Test-Hub
+    wider Erwarten doch Bilder sieht; beide Pfade inklusive CORS gecheckt."""
+    core = await _make_core(tmp_path)          # ohne Video/Baer: keine Frames
+    client = await _client(core)
+    try:
+        r = await client.get("/baer.jpg")
+        assert r.headers["Access-Control-Allow-Origin"] == "*"
+        if r.status == 200:
+            assert r.content_type == "image/jpeg" and r.body.startswith(b"\xff\xd8")
+        else:
+            assert r.status == 404 and (await r.json()) == {"ok": False}
+    finally:
+        await client.close()
+        await core.stop()
+
+
+async def test_cmd_baer_on_off(tmp_path):
+    core = await _make_core(tmp_path)          # enable_video=False -> erst aus
+    client = await _client(core)
+    try:
+        assert core.player.video_enabled is False
+        s = await client.post("/cmd", json={"action": "baer_on"})
+        j = await s.json()
+        assert s.status == 200 and j["ok"] is True and j["video"] is True
+        assert core.player.video_enabled is True
+        s = await client.post("/cmd", json={"action": "baer_off"})
+        j = await s.json()
+        assert s.status == 200 and j["video"] is False
+        assert core.player.video_enabled is False
     finally:
         await client.close()
         await core.stop()

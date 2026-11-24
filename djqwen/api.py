@@ -18,7 +18,7 @@ from .ytdl import MediaError
 log = logging.getLogger(__name__)
 
 STATUS_INTERVAL = 0.5  # WS-Status-Push alle 0,5 s
-API_PATHS = {"/status", "/cmd", "/healthz"}
+API_PATHS = {"/status", "/cmd", "/healthz", "/baer.jpg"}
 APP_CORE: web.AppKey["Core"] = web.AppKey("core", Core)
 
 
@@ -47,6 +47,14 @@ async def _healthz(request: web.Request) -> web.Response:
 
 async def _status(request: web.Request) -> web.Response:
     return web.json_response(request.app[APP_CORE].status())
+
+
+async def _baer_jpg(request: web.Request) -> web.Response:
+    """Letztes Baer-Bild (JPEG) fuer die Now-Playing-Buehne der App."""
+    jpeg = request.app[APP_CORE].baer_jpeg
+    if not jpeg:
+        return web.json_response({"ok": False}, status=404)
+    return web.Response(body=jpeg, content_type="image/jpeg")
 
 
 async def _cmd(request: web.Request) -> web.Response:
@@ -85,6 +93,9 @@ async def _cmd(request: web.Request) -> web.Response:
             return web.json_response({"ok": True, "key": track.key})
         if action == "queue_clear":
             return web.json_response({"ok": True, "cleared": player.clear_queue()})
+        if action in ("baer_on", "baer_off"):
+            # Baer-Buehne an/aus: der Player entscheidet ueber video_enabled.
+            return web.json_response({"ok": True, "video": player.set_video(action == "baer_on")})
     except (KeyError, TypeError, ValueError) as exc:
         return web.json_response({"ok": False, "error": f"Ungueltige Parameter: {exc}"}, status=400)
     except MediaError as exc:
@@ -143,6 +154,7 @@ def create_app(core: Core) -> web.Application:
     app.router.add_get("/", _index)
     app.router.add_get("/healthz", _healthz)
     app.router.add_get("/status", _status)
+    app.router.add_get("/baer.jpg", _baer_jpg)
     app.router.add_post("/cmd", _cmd)
     app.router.add_get("/events", _events)
     return app
