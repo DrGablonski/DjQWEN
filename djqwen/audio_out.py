@@ -137,7 +137,7 @@ class LocalOutput:
         self.stop()
 
     # ---------------------------------------------------------------- callback
-    def _callback(self, indata, outdata, frames: int, time_info, status) -> None:
+    def _callback(self, outdata, frames: int, time_info, status) -> None:
         """PortAudio-Callback: fuellt outdata (frames, 2) int16 aus dem Sink-Puffer.
 
         `frames` ist die von der Soundkarte gewuenschte Menge (nicht unbedingt 960):

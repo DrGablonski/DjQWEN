@@ -81,7 +81,7 @@ class FakeStream:
 def _fill(stream: FakeStream, frames: int = 960, status=None) -> np.ndarray:
     """Ein Soundkarten-Fenster (frames, 2) int16 fuellen lassen; Rest bleibt 7 (unerreichbar)."""
     outdata = np.full((frames, 2), 7, dtype=np.int16)
-    stream.callback(None, outdata, frames, None, status)
+    stream.callback(outdata, frames, None, status)
     return outdata
 
 
