@@ -72,8 +72,10 @@ async def _crossfade_run():
     a, b = f"{d}/a.m4a", f"{d}/b.m4a"
     _tone(a, 300, 2.0)
     _tone(b, 900, 2.0)
-    cfg = Config(homeserver="http://h", user="@b:x", password="p", data_dir=d,
-                 matrix_user_id="@b:x", enable_video=False, crossfade_seconds=0.5)
+    # ansage_enabled=False: ohne Ansage/Moderation laeuft der Test deterministisch
+    # (sonst wuerde eine gefundene Piper-Stimme den Titelwechsel zur Pause machen)
+    cfg = Config(data_dir=d, enable_video=False, crossfade_seconds=0.5,
+                 ansage_enabled=False)
     store = TrackStore(d + "/db", d + "/tmp")
     for key in ("a", "b"):
         store._tracks[key] = Track(key=key, url="", title=key)

@@ -3,6 +3,10 @@
 Der Mix-Loop ist die einzige Stelle, die dekodiert. Er hält die Audio-Position
 an der Wanduhr, schiebt Blöcke in den Hub und treibt das Video in einem
 eigenen, fps-begrenzten Takt hinterher.
+
+Kein WebRTC mehr: LocalOutput (audio_out.py) hängt als einzelner Sink am Hub
+und schreibt die Blöcke auf die Mac-Lautsprecher. Ohne Audio-Gerät (Tests) läuft
+der Loop trotzdem durch – Blöcke an leere Hubs verpuffen harmlos.
 """
 
 from __future__ import annotations
@@ -12,25 +16,23 @@ import logging
 import random
 import time
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Awaitable, Callable, Iterator, Optional
 
 import numpy as np
-from aiortc import MediaStreamTrack
-from av import AudioFrame, VideoFrame
+from av import VideoFrame
 
 from .ansage import Ansager, spoken_title, text_for
 from .baer import BaerDJ
 from .config import Config
-from .hub import Hub, Sink
-from .media import MediaSource, apply_gain, crossfade_mix, fade_block, silence_block
+from .hub import Hub
+from .media import MediaSource, apply_gain, crossfade_mix, fade_block
 from .moderation import Moderator
 from .store import Track, TrackStore
 
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 48000
-LEAD_SECONDS = 0.4  # Puffer, damit kleiner Jitter im Call nicht stört
+LEAD_SECONDS = 0.4  # Puffer, damit Jitter von Dekoder/Soundkarte nie stört
 PREFETCH_SECONDS = 45.0  # so lange vor der Ueberblendung wird der naechste Titel geladen
 NEED_NEXT_SECONDS = 30.0  # noch frueher: "need-next" (z. B. Autoplay sucht einen aehnlichen Titel)
 AUTOPLAY = "autoplay"     # Wunsch-Absender fuer Titel, die Autoplay eingereiht hat
@@ -42,70 +44,6 @@ MAX_VOLUME = 300  # 60 = Originalpegel, darueber Boost (300 = 5x)
 DUCK = 0.3              # Musik waehrend der Ansage
 ANSAGE_LATEST = 8.0     # spaeter als so viele Sekunden im Titel keine Ansage mehr
 FRESH_START = 15 * 60   # so lange nichts gespielt -> beim naechsten Titel "Hallo zusammen"
-
-
-class PeerAudioTrack(MediaStreamTrack):
-    """WebRTC-Audio eines Teilnehmers: holt Blöcke aus dessen Sink."""
-
-    kind = "audio"
-
-    def __init__(self, sink: Sink) -> None:
-        super().__init__()
-        self._sink = sink
-        self._pts = 0
-        self._anchor: float | None = None
-
-    async def recv(self) -> AudioFrame:
-        loop = asyncio.get_running_loop()
-        if self._anchor is None:
-            self._anchor = loop.time()
-        block = self._sink.take_audio()
-        if block is None:
-            block = silence_block()
-        samples = block.shape[1] // 2
-        frame = AudioFrame.from_ndarray(block, format="s16", layout="stereo")
-        frame.sample_rate = SAMPLE_RATE
-        frame.pts = self._pts
-        frame.time_base = Fraction(1, SAMPLE_RATE)
-        self._pts += samples
-        self._anchor += samples / SAMPLE_RATE
-        delay = self._anchor - loop.time()
-        if delay > 0:
-            await asyncio.sleep(delay)
-        return frame
-
-
-class PeerVideoTrack(MediaStreamTrack):
-    """WebRTC-Video eines Teilnehmers; bei Pause wird das letzte Bild wiederholt."""
-
-    kind = "video"
-
-    def __init__(self, sink: Sink, fps: float) -> None:
-        super().__init__()
-        self._sink = sink
-        self._fps = max(1.0, fps)
-        self._pts = 0
-        self._anchor: float | None = None
-        self._last: VideoFrame | None = None
-
-    async def recv(self) -> VideoFrame:
-        loop = asyncio.get_running_loop()
-        if self._anchor is None:
-            self._anchor = loop.time()
-        frame = self._sink.take_video()
-        if frame is None:
-            frame = self._last.copy() if self._last is not None else _blank_frame()
-        else:
-            self._last = frame
-        self._anchor += 1.0 / self._fps
-        delay = self._anchor - loop.time()
-        if delay > 0:
-            await asyncio.sleep(delay)
-        # pts fortlaufend setzen, damit Springen (Seek/Überholen) nicht stört
-        frame.pts = self._pts
-        frame.time_base = Fraction(1, 1000)
-        self._pts += int(round(1000 / self._fps))
-        return frame
 
 
 @dataclass
@@ -185,28 +123,8 @@ class Player:
         self._voice_i = 0
         self._baer_task: asyncio.Task | None = None
         self._zuruf_task: asyncio.Task | None = None
-        self._listeners: list[str] = []          # Namen der Leute im Call (ohne Bot)
+        self._listeners: list[str] = []          # Namen der Zuhörer (LocalOutput = 1)
         self._last_speech = 0.0
-
-    # ------------------------------------------------------------ Peers (WebRTC)
-    def add_peer_audio(self, peer) -> PeerAudioTrack:
-        """Eigener Sink pro Peer: Decoder/Mixer einmal, Encoder pro Geraet."""
-        sink = self.hub.new_sink()
-        peer.sink = sink
-        return PeerAudioTrack(sink)
-
-    def add_peer_video(self, peer) -> Optional[PeerVideoTrack]:
-        if not self.video_enabled:
-            return None
-        sink = getattr(peer, "sink", None) or self.hub.new_sink()
-        peer.sink = sink
-        return PeerVideoTrack(sink, self.cfg.video_fps)
-
-    def remove_peer(self, peer) -> None:
-        sink = getattr(peer, "sink", None)
-        if sink is not None:
-            self.hub.drop_sink(sink)
-            peer.sink = None
 
     # ------------------------------------------------------------ Mix-Loop
     async def _ensure_loop(self) -> None:
@@ -410,7 +328,7 @@ class Player:
         return self.volume
 
     def set_audience(self, faces: list, listeners: list[str] | None = None) -> None:
-        """Call-Teilnehmer [(Name, Avatar|None)] fuer den Hintergrund des Baer-Bilds;
+        """Zuhörer [(Name, Avatar|None)] fuer den Hintergrund des Baer-Bilds;
         `listeners`: Namen, die der Baer zurufen darf (ohne ihn selbst)."""
         self._listeners = list(listeners or [])
         if self.baer is not None:
@@ -498,7 +416,7 @@ class Player:
             "volume": self.volume,
             "video": self.video_enabled,
             "queue": list(self.queue),
-            "peers": self.hub.count,
+            "peers": self.hub.count,  # Zahl der Ausgabe-Sinks (LocalOutput = 1)
         }
 
     # ------------------------------------------------------- Warteschlange
