@@ -93,9 +93,11 @@ class Hub:
             sink.push_audio(block)
 
     def push_video(self, frame: av.VideoFrame) -> None:
-        for index, sink in enumerate(self.sinks):
-            # Jeder Peer encodiert selbst, also braucht jeder ein eigenes Exemplar.
-            sink.push_video(frame if index == 0 else frame.copy())
+        # Alle Sinks teilen sich das Bild (unveraenderlich behandeln!). Ein Kopieren
+        # wie im Original (frame.copy()) gibt es bei av.VideoFrame nicht; die einzigen
+        # Verbraucher (JPEG-Werdung via to_image, Encoder) lesen oder kopieren selbst.
+        for sink in self.sinks:
+            sink.push_video(frame)
 
     def buffered_audio_seconds(self) -> float:
         if not self.sinks:

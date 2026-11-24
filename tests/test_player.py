@@ -282,3 +282,40 @@ def test_player_streams_through_local_output_to_fake_device():
     asyncio.run(asyncio.wait_for(run(), 20))
     assert out.blocks_written > 20                     # deutlich mehr als ein paar Bloecke
     assert p.status()["peers"] == 0                    # nach out.stop() wieder abgemeldet
+
+
+def test_hub_push_video_survives_several_sinks():
+    """Regression: av.VideoFrame hat kein .copy() – Teil mehrerer Sinks darf
+    nicht mit AttributeError sterben, sonst stirbt die Baer-Loop still."""
+    hub = Hub()
+    a, b = hub.new_sink(), hub.new_sink()
+    frame = av.VideoFrame(32, 24, "rgb24")
+    hub.push_video(frame)
+    assert a.take_video() is frame
+    assert b.take_video() is frame
+
+
+async def test_baer_loop_pushes_frames_into_hub():
+    """End-to-end durch die echte Baer-Schleife: mit zwei Sinks (App + Core)
+    muessen Bilder ankommen – frueher crashte der erste Push stumm."""
+    from djqwen.baer import BaerDJ
+
+    player, _, _ = _make_player()
+    probe = player.hub.new_sink()    # zweiter Sink wie der Core-JPEG-Kreis
+    player.baer = BaerDJ(320, 200)
+    player._baer_active = lambda: True  # noqa: SLF001
+    task = asyncio.create_task(player._baer_loop())  # noqa: SLF001
+    frame = None
+    try:
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            frame = probe.take_video()
+            if frame is not None:
+                break
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    assert frame is not None

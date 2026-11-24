@@ -57,12 +57,39 @@ BRIGHT_BIN = 56             # ab ~2,6 kHz zaehlt als "hell" (Hi-Hats, Becken)
 CALM_ENERGY = 0.35          # darunter (geglaettete Lautheit) gilt ein Song als ruhig
 
 
-def _font(size: int, bold: bool = True):
+def _font_paths(bold: bool):
+    """Der Reihe nach probieren: Linux-DejaVu, Homebrew-DejaVu, dann macOS-System-Fonts.
+    Die Systemschrift (Arial Unicode) kann dieselben Sonderzeichen (● ♪ ✕) wie DejaVu."""
     name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
-    try:
-        return ImageFont.truetype(str(FONT_DIR / name), size)
-    except OSError:
-        return ImageFont.load_default(size)
+    yield FONT_DIR / name
+    yield from (
+        Path("/usr/share/fonts/dejavu") / name,
+        Path("/opt/homebrew/opt/dejavu/share/fonts/truetype/dejavu") / name,
+        Path("/opt/homebrew/share/fonts") / name,
+    )
+    yield Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+    yield Path("/Library/Fonts/Arial Unicode.ttf")
+    yield Path("C:/Windows/Fonts/arial.ttf")
+
+
+_font_cache: dict[tuple[int, bool], object] = {}
+
+
+def _font(size: int, bold: bool = True):
+    key = (size, bold)
+    hit = _font_cache.get(key)
+    if hit is not None:
+        return hit
+    for path in _font_paths(bold):
+        try:
+            font = ImageFont.truetype(str(path), size)
+        except OSError:
+            continue
+        _font_cache[key] = font
+        return font
+    font = ImageFont.load_default(size)
+    _font_cache[key] = font
+    return font
 
 
 # ---------------------------------------------------------------- Audio-Merkmale

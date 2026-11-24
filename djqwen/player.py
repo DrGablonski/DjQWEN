@@ -707,6 +707,8 @@ class Player:
         loop = asyncio.get_running_loop()
         fps = max(1.0, min(30.0, float(self.cfg.video_fps)))
         anchor = loop.time()
+        log.info("Baer-Loop startet (fps=%.1f)", fps)
+        pushed = 0
         try:
             while True:
                 baer = self.baer
@@ -717,7 +719,13 @@ class Player:
                     anchor = loop.time()
                     continue
                 try:
-                    frame = await asyncio.to_thread(baer.render, loop.time())
+                    frame = await asyncio.wait_for(
+                        asyncio.to_thread(baer.render, loop.time()), timeout=2.0)
+                except asyncio.TimeoutError:
+                    log.warning("Baer-Loop: Render haengt (2 s) – Pause, dann weiter")
+                    await asyncio.sleep(5)
+                    anchor = loop.time()
+                    continue
                 except Exception:  # noqa: BLE001
                     log.exception("Baer-Bild fehlgeschlagen – zurueck zum Titelbild")
                     self.baer = None
@@ -725,6 +733,9 @@ class Player:
                     return
                 if self._baer_active():
                     self.hub.push_video(frame)
+                    pushed += 1
+                    if pushed == 1:
+                        log.info("Baer-Loop: erster Frame gepusht (sinks=%d)", self.hub.count)
                 anchor += 1.0 / fps
                 delay = anchor - loop.time()
                 if delay > 0:
@@ -732,6 +743,7 @@ class Player:
                 elif delay < -1.0:
                     anchor = loop.time()
         except asyncio.CancelledError:
+            log.info("Baer-Loop beendet (cancel, %d Frames)", pushed)
             raise
 
     @property

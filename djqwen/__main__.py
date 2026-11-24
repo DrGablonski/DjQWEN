@@ -96,6 +96,20 @@ async def _serve(cfg, *, no_audio: bool = False, port: int | None = None) -> Non
     runner = await api.serve(core, port=port or cfg.web_port)
     print(f"DjQwen läuft: http://127.0.0.1:{port or cfg.web_port} "
           f"(Audio: {'aus' if no_audio else 'an'})")
+    td = os.environ.get("DQ_TASKDUMP")  # DQ_TASKDUMP=n: asyncio-Task-Stacks alle n s ins Log
+    if td:
+        async def _taskdump() -> None:
+            import io
+            while True:
+                await asyncio.sleep(float(td))
+                tasks = asyncio.all_tasks()
+                logging.getLogger("djqwen.taskdump").info("Task-Dump: %d Tasks", len(tasks))
+                for t in tasks:
+                    buf = io.StringIO()
+                    t.print_stack(file=buf)
+                    lines = buf.getvalue().strip().replace("\n", " | ")
+                    logging.getLogger("djqwen.taskdump").info(">> %s", lines[:600])
+        asyncio.get_running_loop().create_task(_taskdump())
     try:
         await asyncio.Event().wait()  # bis SIGINT
     finally:
@@ -147,6 +161,17 @@ def main(argv: list[str] | None = None) -> int:
         except ConfigError as exc:
             print(f"Konfiguration: {exc}", file=sys.stderr)
             return 1
+        # Log auf stderr: die Mac-App leitet stderr in ihre Logdatei um ("Log oeffnen").
+        logging.basicConfig(
+            level=getattr(logging, cfg.log_level.upper(), logging.INFO),
+            stream=sys.stderr,
+            format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+        )
+        import faulthandler  # DQ_FAULTHANDLER=n: nativer Thread-Dump alle n s (Haenge-Falle)
+        fh = os.environ.get("DQ_FAULTHANDLER")
+        if fh:
+            faulthandler.enable()
+            faulthandler.dump_traceback_later(float(fh), repeat=True)
         try:
             if args.command == "serve":
                 asyncio.run(_serve(cfg, no_audio=args.no_audio, port=args.port))

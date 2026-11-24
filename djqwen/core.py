@@ -140,6 +140,7 @@ class Core:
         ein ~125-ms-Rhythmus reicht fuer die 70-ms-Abfrage der App allemal."""
         sink = self._baer_sink
         assert sink is not None
+        log.info("Baer-JPEG-Loop laeuft")
         while True:
             frame: av.VideoFrame | None = None
             while True:
@@ -152,7 +153,7 @@ class Core:
                 try:
                     self._baer_jpeg = await asyncio.to_thread(_frame_to_jpeg, frame)
                 except Exception:  # noqa: BLE001 – Umbau defekt: altes Bild stehen lassen
-                    log.debug("Baer-JPEG fehlgeschlagen", exc_info=True)
+                    log.warning("Baer-JPEG-Werdung fehlgeschlagen", exc_info=True)
             await asyncio.sleep(0.125)
 
     async def stop(self) -> None:
