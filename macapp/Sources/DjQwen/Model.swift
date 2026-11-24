@@ -15,6 +15,11 @@ enum DQ {
     static let repo = ProcessInfo.processInfo.environment["DJQWEN_REPO"]
         ?? "/Users/gho/DjQwen"
     static let logPath = "/tmp/djqwen-serve.log"
+
+    /// UserDefaults-Schluessel des Einstellungs-Fensters.
+    static let defaultsJellyfinURL = "djqwen.jellyfin.url"
+    static let defaultsJellyfinKey = "djqwen.jellyfin.key"
+    static let defaultsBaerEnabled = "djqwen.baer.enabled"
 }
 
 /// Antwort von GET /status bzw. {"type":"status",...} ueber /events.
@@ -49,11 +54,14 @@ struct ServerStatus: Codable, Equatable {
     let audioOk: Bool?
     let jellyfin: Bool?
     let cacheBytes: Int?
+    let baer: Bool?              // Baer-Buehne laeuft (Core)
+    let bpm: Double?             // gemessenes Songtempo, 0 = unbekannt
 
     enum CodingKeys: String, CodingKey {
         case state, track, requester, position, duration, volume, video, queue, jellyfin
         case audioOk = "audio_ok"
         case cacheBytes = "cache_bytes"
+        case baer, bpm
     }
 }
 

@@ -23,7 +23,12 @@ struct ContentView: View {
     // ------------------------------------------------------- Now Playing
     private var nowPlayingCard: some View {
         HStack(spacing: 14) {
-            cover
+            // Bären-Bühne während der Bär tanzt, sonst das rotierende Cover.
+            if client.showBaerStage {
+                BaerStageView()
+            } else {
+                cover
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(client.status?.track?.title ?? "Nichts wird abgespielt")
                     .font(.title3.weight(.semibold))
@@ -109,6 +114,13 @@ struct ContentView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .monospacedDigit()
+            if client.bpm > 0 {
+                Text("BPM: \(client.bpm)")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
         }
     }
 

@@ -17,6 +17,9 @@ struct MenuContent: View {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "main")
         }
+        SettingsLink {
+            Text("Einstellungen…")
+        }
         Button("Beenden") { NSApp.terminate(nil) }
     }
 }

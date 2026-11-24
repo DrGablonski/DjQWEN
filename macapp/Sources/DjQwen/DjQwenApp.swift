@@ -33,6 +33,15 @@ struct DjQwenApp: App {
             Image(nsImage: app.trayLabelImage())
         }
         .menuBarExtraStyle(.menu)
+
+        // Ergibt automatisch den App-Menue-Punkt „Einstellungen…“ (Apfel-Komma);
+        // der Fenstertitel heisst in deutscher Oberflaeche „DjQwen Einstellungen“.
+        Settings {
+            SettingsView()
+                .environmentObject(app)
+                .environmentObject(app.client)
+                .preferredColorScheme(.dark)
+        }
     }
 }
 

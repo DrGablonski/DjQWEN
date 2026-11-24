@@ -12,9 +12,10 @@ final class SidecarManager: ObservableObject {
     }
 
     @Published private(set) var state: ConnState = .connecting
+    /// true, wenn der Kern von uns gestartet wurde (Attach-Modus = false).
+    @Published private(set) var startedOwnProcess = false
 
     private var process: Process?
-    private var startedOwnProcess = false
     private var quitRequested = false
     private var attempts = 0                 // Crash-Neustarts (Backoff 1,2,4,8 s)
     private let maxAttempts = 5
@@ -34,6 +35,15 @@ final class SidecarManager: ObservableObject {
     }
 
     // ------------------------------------------------------------------ Start
+    /// Baer-Bildpaket im App-Bundle (Contents/Resources/baer_assets), sonst nil.
+    static var baerAssetsPath: String? {
+        guard let res = Bundle.main.resourceURL else { return nil }
+        let path = res.appendingPathComponent("baer_assets").path
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+            ? path : nil
+    }
+
     func start() {
         precondition(Thread.isMainThread)
         healthz(timeout: 1) { [weak self] ok in
@@ -59,6 +69,18 @@ final class SidecarManager: ObservableObject {
         p.currentDirectoryURL = URL(fileURLWithPath: DQ.repo)
         var env = ProcessInfo.processInfo.environment
         env["DJQWEN_PORT"] = String(DQ.port)
+        // Einstellungen aus dem Einstellungs-Fenster (nur was der Nutzer gesetzt hat).
+        let defaults = UserDefaults.standard
+        if let s = defaults.string(forKey: DQ.defaultsJellyfinURL), !s.isEmpty {
+            env["JELLYFIN_URL"] = s
+        }
+        if let s = defaults.string(forKey: DQ.defaultsJellyfinKey), !s.isEmpty {
+            env["JELLYFIN_API_KEY"] = s
+        }
+        if defaults.object(forKey: DQ.defaultsBaerEnabled) != nil {
+            env["BAER_ENABLED"] = defaults.bool(forKey: DQ.defaultsBaerEnabled) ? "1" : "0"
+        }
+        if let assets = Self.baerAssetsPath { env["BAER_ASSETS"] = assets }
         p.environment = env
         if FileManager.default.createFile(atPath: DQ.logPath, contents: nil),
            let log = FileHandle(forWritingAtPath: DQ.logPath) {
@@ -140,6 +162,43 @@ final class SidecarManager: ObservableObject {
     }
 
     // ------------------------------------------------------------------ Stop
+    /// Kern-Neustart nach Einstellungs-Aenderung: killen wie beim Beenden, dann
+    /// frisch starten. Rueckwaertskompatibel zum Backoff: Der Zaehler wird
+    /// zurueckgesetzt, ein manueller Neustart verbraucht keine Crash-Versuche.
+    /// Im Attach-Modus (fremder Kern) tut sich nichts – die App soll fremde
+    /// Server nicht abschiessen; das Einstellungs-Fenster weist darauf hin.
+    func restartSidecar() {
+        precondition(Thread.isMainThread)
+        guard startedOwnProcess, !quitRequested else { return }
+        healthGeneration += 1          // laufende Health-Polls entwerten
+        attempts = 0
+        let dying = process
+        process = nil
+        guard let dying, dying.isRunning else { spawn(); return }
+        dying.terminate()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(3)
+            while dying.isRunning && Date() < deadline { usleep(50_000) }
+            if dying.isRunning { kill(dying.processIdentifier, SIGKILL) }
+            // Port freigeben lassen, sonst sieht der neue Kern den alten healthz.
+            var waited = 0.0
+            while waited < 6 {
+                let sema = DispatchSemaphore(value: 0)
+                var alive = true
+                self.healthz(timeout: 0.5) { alive = $0; sema.signal() }
+                sema.wait()
+                if !alive { break }
+                usleep(300_000)
+                waited += 0.8
+            }
+            DispatchQueue.main.async {
+                guard !self.quitRequested, self.process == nil else { return }
+                self.spawn()
+            }
+        }
+    }
+
     /// Nur den selbst erzeugten Kind-Prozess toeten (fremde Server bleiben heil).
     private func killChild() {
         guard let p = process else { return }

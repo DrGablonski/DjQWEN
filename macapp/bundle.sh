@@ -72,5 +72,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# Baer-Bildpaket ins Bundle (Quellordner vorhanden?). Darf spaeter 16 MB werden.
+if [ -d ../djqwen/baer_assets ]; then
+    rm -rf "$APP/Contents/Resources/baer_assets"
+    cp -R ../djqwen/baer_assets "$APP/Contents/Resources/baer_assets"
+fi
+
 codesign -s - --force --deep "$APP"
 echo "Fertig: $APP"

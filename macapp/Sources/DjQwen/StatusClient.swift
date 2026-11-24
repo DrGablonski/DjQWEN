@@ -22,6 +22,11 @@ final class StatusClient: ObservableObject {
     var isPlaying: Bool { status?.state == "playing" }
     var duration: Double? { status?.duration }
     var trackTitle: String? { status?.track?.title }
+    /// Baer-Buehne zeigen? Nur bei laufender Wiedergabe und wenn der Kern den
+    /// tanzenden Baer als aktuelle Bildquelle meldet.
+    var showBaerStage: Bool { isPlaying && status?.baer == true }
+    /// Gemessenes Songtempo (0 = unbekannt).
+    var bpm: Int { Int(status?.bpm ?? 0) }
 
     func start() {
         guard !started else { return }
