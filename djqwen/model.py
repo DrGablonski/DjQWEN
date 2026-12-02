@@ -71,6 +71,33 @@ class Track:
         d["genres"] = list(self.genres)
         return d
 
+    @classmethod
+    def from_json(cls, d: dict) -> "Track":
+        """Gegenspieler zu ``to_json`` – Roundtrip für Speicher (z.B. SQLite)."""
+        ref = d.get("ref")
+        if isinstance(ref, TrackRef):
+            pass
+        elif isinstance(ref, str):
+            ref = TrackRef.parse(ref)
+        elif isinstance(ref, dict):
+            ref = TrackRef(SourceKind(str(ref.get("source", ""))), str(ref.get("id", "")))
+        else:
+            raise ValueError("Track ohne ref")
+        year = d.get("year")
+        loud = d.get("loudness_lufs")
+        return cls(
+            ref=ref,
+            title=str(d.get("title") or ""),
+            artist=str(d.get("artist") or ""),
+            album=str(d.get("album") or ""),
+            duration=float(d.get("duration") or 0.0),
+            artwork_url=str(d.get("artwork_url") or ""),
+            year=int(year) if year is not None else None,
+            genres=tuple(str(g) for g in (d.get("genres") or ())),
+            loudness_lufs=float(loud) if loud is not None else None,
+            extra=dict(d.get("extra") or {}),
+        )
+
 
 @dataclass(slots=True)
 class Playable:
