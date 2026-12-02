@@ -1,8 +1,8 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Native SwiftUI-Menueleisten-/Fenster-App um den Python-Kern (djqwen serve).
-// Kein Xcode-Projekt: `swift build -c release` + bundle.sh -> DjQwen.app.
+// Native SwiftUI-App um den Python-Kern (`python -m djqwen serve`).
+// Kein Xcode-Projekt noetig: `swift build -c release` + `./bundle.sh` -> build/DjQwen.app.
 let package = Package(
     name: "DjQwen",
     platforms: [.macOS(.v14)],
@@ -10,9 +10,15 @@ let package = Package(
         .executableTarget(
             name: "DjQwen",
             path: "Sources/DjQwen",
+            // Flache Ressourcen (eindeutige Dateinamen!) – .process wuerde Unterordner
+            // plattklopfen und bei doppelten Namen (000.png) den Build abbrechen.
             resources: [.process("Resources")],
-            // Sprache V5: sonst Strict-Concurrency-Schmerz ohne Nutzen fuer uns.
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            // Sprachmodus 5: Concurrency-Pruefungen nur als Warnungen.
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: [
+                .linkedFramework("MediaPlayer"),
+                .linkedFramework("Security"),
+            ]
         )
     ]
 )
