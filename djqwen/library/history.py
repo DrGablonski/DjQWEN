@@ -21,6 +21,12 @@ from ..model import Track
 from .db import Database
 
 
+def _like_escape(value: str) -> str:
+    """LIKE-Metazeichen escapen (Standard-Escape in SQLite ist ``\\``)."""
+    return (value.replace("\\", "\\\\").replace("%", "\\%")
+            .replace("_", "\\_"))
+
+
 @dataclass(slots=True)
 class PlayRecord:
     """Ein Eintrag der Wiedergabe-Historie (eine Runde im Player)."""
@@ -78,6 +84,30 @@ class History:
             "SELECT played_at FROM plays WHERE ref = ? ORDER BY played_at DESC, "
             "id DESC LIMIT 1", (ref,))
         return float(row["played_at"]) if row else None
+
+    # ------------------------------------------------- nackte Id-Varianten
+    # Der DJ-Gehirn-Adapter (dj.protocols.HistoryView) kennt oft nur die
+    # Quellen-Id ohne Praefix – diese Varianten zaehlen ueber alle Quellen.
+
+    def last_played_any(self, bare_id: str) -> float | None:
+        row = self.db.query_one(
+            "SELECT played_at FROM plays WHERE ref = ? OR ref LIKE ? "
+            "ORDER BY played_at DESC, id DESC LIMIT 1",
+            (bare_id, "%:" + _like_escape(bare_id)))
+        return float(row["played_at"]) if row else None
+
+    def play_count_any(self, bare_id: str, *, include_skips: bool = True) -> int:
+        where = "" if include_skips else "AND skipped = 0 "
+        row = self.db.query_one(
+            "SELECT COUNT(*) AS n FROM plays WHERE (ref = ? OR ref LIKE ?) "
+            + where, (bare_id, "%:" + _like_escape(bare_id)))
+        return int(row["n"]) if row else 0
+
+    def skip_count_any(self, bare_id: str) -> int:
+        row = self.db.query_one(
+            "SELECT COUNT(*) AS n FROM plays WHERE (ref = ? OR ref LIKE ?) "
+            "AND skipped = 1", (bare_id, "%:" + _like_escape(bare_id)))
+        return int(row["n"]) if row else 0
 
     def play_count(self, ref: str, *, include_skips: bool = True) -> int:
         where = "" if include_skips else "AND skipped = 0 "

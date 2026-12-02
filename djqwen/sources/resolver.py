@@ -19,6 +19,7 @@ Blocker-Arbeit liegt in den Quellen selbst.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 from dataclasses import dataclass
@@ -55,7 +56,14 @@ class Resolver(Materializer):
                  youtube: YouTubeSource | None = None,
                  files: FileSource | None = None,
                  settings: ResolverSettings | None = None,
-                 progress: Callable[[Track, float], None] | None = None) -> None:
+                 progress: Callable[..., None] | None = None) -> None:
+        """``progress(ref, fraction, state, error)`` – optionaler
+        Download-Fortschritt im Format des ``download``-Events
+        (docs/REWRITE.md §5): ``ref`` = TrackRef-String, ``fraction`` 0..1,
+        ``state`` = "running" | "done" | "error", ``error`` = Meldung oder
+        None. Der Callback kann aus einem Thread kommen (yt-dlp); WP5 hopst
+        damit in den Loop. Wird ein Aufrufer mit nur zwei Argumenten
+        ``(track, fraction)`` akzeptiert, bleibt das zulaessig."""
         self.settings = settings or ResolverSettings()
         self.sources: dict[SourceKind, object] = {}
         for src in (jellyfin, youtube, files):
@@ -63,6 +71,18 @@ class Resolver(Materializer):
                 self.sources[src.kind] = src
         self.youtube = youtube
         self.progress = progress
+        # Zweistelliges Alt-Callback (track, fraction) erkennen und einhuellen.
+        self._legacy_progress = False
+        if progress is not None:
+            try:
+                params = list(inspect.signature(progress).parameters.values())
+                positional = [p for p in params
+                              if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+                has_var_positional = any(p.kind is p.VAR_POSITIONAL for p in params)
+                max_args = len(positional) + (99 if has_var_positional else 0)
+                self._legacy_progress = 0 < max_args <= 2
+            except (TypeError, ValueError):  # kein Signature-Introspektierbar
+                pass
         self._pending: dict[str, asyncio.Task] = {}
 
     # ------------------------------------------------------------ Bestand
@@ -237,18 +257,34 @@ class Resolver(Materializer):
 
     async def _download(self, track: Track) -> Playable:
         src = self.sources[SourceKind.YOUTUBE]
+        ref = str(track.ref)
         try:
             cb = None
             if self.progress is not None:
                 def cb(frac: float, _t: Track = track) -> None:
-                    try:
-                        self.progress(_t, frac)  # type: ignore[misc]
-                    except Exception:  # noqa: BLE001
-                        log.debug("Fortschritts-Callback fehlgeschlagen",
-                                  exc_info=True)
-            return await src.materialize(track, progress=cb)  # type: ignore[attr-defined]
+                    self._emit(_t, frac, "running", None)
+            try:
+                playable = await src.materialize(track, progress=cb)  # type: ignore[attr-defined]
+            except Exception as exc:
+                self._emit(track, 0.0, "error", str(exc))
+                raise
+            self._emit(track, 1.0, "done", None)
+            return playable
         finally:
-            self._pending.pop(str(track.ref), None)
+            self._pending.pop(ref, None)
+
+    def _emit(self, track: Track, fraction: float, state: str,
+              error: str | None) -> None:
+        """Download-Fortschritt an den Injektor, ohne ihn sterben zu lassen."""
+        if self.progress is None:
+            return
+        try:
+            if self._legacy_progress:
+                self.progress(track, fraction)  # type: ignore[misc]
+            else:
+                self.progress(str(track.ref), fraction, state, error)
+        except Exception:  # noqa: BLE001
+            log.debug("Fortschritts-Callback fehlgeschlagen", exc_info=True)
 
     async def __call__(self, track: Track) -> Playable:
         """Direkter Aufruf wie ``model.Materializer`` verlangt."""

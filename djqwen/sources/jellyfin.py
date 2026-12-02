@@ -183,6 +183,47 @@ def _artwork_url(item: dict, settings: JellyfinSettings | None) -> str:
             f"/Images/Primary?" + urlencode(params))
 
 
+def _browse_dict(item: Any, settings: JellyfinSettings | None = None) -> dict | None:
+    """BaseItemDto (Album/Kuenstler/Playlist) -> JSON-foehige Browse-Zeile im
+    API-Format aus docs/REWRITE.md §4: ``{id, name, artist?, year?,
+    artwork_url?, track_count?}``; None ohne Id."""
+    if not isinstance(item, dict):
+        return None
+    item_id = str(item.get("Id") or "")
+    if not item_id:
+        return None
+    name = str(item.get("Name") or "")
+    row: dict[str, Any] = {"id": item_id, "name": name}
+    artist = str(item.get("AlbumArtist") or "")
+    if not artist:
+        artist = ", ".join(str(a) for a in (item.get("Artists") or []) if a)
+    if artist:
+        row["artist"] = artist
+    year = item.get("ProductionYear")
+    if isinstance(year, (int, float)):
+        row["year"] = int(year)
+    url = _artwork_url(item, settings)
+    if url:
+        row["artwork_url"] = url
+    if item.get("ChildCount") is not None:
+        try:
+            row["track_count"] = int(item["ChildCount"])
+        except (TypeError, ValueError):
+            pass
+    return row
+
+
+def _browse_dicts(data: Any, settings: JellyfinSettings | None = None) -> list[dict]:
+    if isinstance(data, dict):
+        data = data.get("Items")
+    out: list[dict] = []
+    for raw in data or []:
+        row = _browse_dict(raw, settings)
+        if row is not None:
+            out.append(row)
+    return out
+
+
 def _tracks(data: Any, settings: JellyfinSettings | None = None) -> list[Track]:
     """QueryResult (10.x: {"Items": [...]}) oder nacktes Array (12.x bei
     /Items/Latest) -> Track-Liste, ohne Einträge ohne Id."""
@@ -345,6 +386,35 @@ class JellyfinClient:
             {"Fields": "PrimaryImageTag,MediaSources,ProviderIds,NormalizationGain"},
             allow_404=True)
 
+    async def raw_items(self, path: str, params: dict[str, str],
+                        limit: int) -> list[dict]:
+        """Wie ``scoped``, aber ohne Track-Umwandlung: rohe BaseItemDto-Listen
+        (für Browse-Ansichten, die keine Titel sind: Alben/Künstler/Playlists).
+        Mehrere Bibliotheken werden ohne Duplikate zusammengeführt."""
+        parents = await self._parent_ids() or [""]
+        out: list[dict] = []
+        seen: set[str] = set()
+        errors: list[JellyfinError] = []
+        for parent in parents:
+            query = dict(params)
+            if parent:
+                query["ParentId"] = parent
+            try:
+                data = await self.request("GET", path, params=query)
+            except JellyfinError as exc:
+                errors.append(exc)
+                continue
+            if isinstance(data, dict):
+                data = data.get("Items")
+            for item in data or []:
+                if isinstance(item, dict) and item.get("Id") \
+                        and str(item["Id"]) not in seen:
+                    seen.add(str(item["Id"]))
+                    out.append(item)
+        if not out and errors:
+            raise errors[0]
+        return out[:limit]
+
     # ------------------------------------------------------------- stream
     def stream_url(self, track_id: str, transcode: bool) -> str:
         """Abspiel-URL für einen Audio-Titel (GET /Audio/{id}/stream).
@@ -463,10 +533,13 @@ class JellyfinSource:
 class JellyfinLibrary:
     """Browse-Endpunkte aus docs/REWRITE.md §4 und Play-Reporting (B4).
 
-    Alle Listen akzeptieren ``limit``/``offset`` (offset wird an Jellyfin als
-    ``StartIndex`` durchgereicht; bei ``random`` ist Verschieben bedeutungslos
-    und wird ignoriert). Synchrone Aufrufkette: rein async, thread-safe nur
-    innerhalb eines asyncio-Loops (aiohttp-Session).
+    Rueckgabeformate: Kuenstler/Alben/Playlists als JSON-foehige Dicts
+    ``{id, name, artist?, year?, artwork_url?, track_count?}``, alle
+    Titel-Listen als ``model.Track``. Alle Listen akzeptieren
+    ``limit``/``offset`` (offset wird an Jellyfin als ``StartIndex``
+    durchgereicht; bei ``random`` ist Verschieben bedeutungslos und wird
+    ignoriert). Rein async, thread-safe nur innerhalb eines asyncio-Loops
+    (aiohttp-Session).
     """
 
     def __init__(self, client: JellyfinClient) -> None:
@@ -474,25 +547,33 @@ class JellyfinLibrary:
         self.settings = client.settings
 
     # --------------------------------------------------------------- browse
-    async def artists(self, limit: int = 100, offset: int = 0) -> list[Track]:
-        return await self.client.scoped("/Artists", {
+    # Kuenstler/Alben/Playlists liefern JSON-foehige Dicts im API-Format
+    # (docs/REWRITE.md §4: {id, name, artist?, year?, artwork_url?,
+    # track_count?}); Alle Titel-Listen sind model.Track-Objekte.
+
+    async def artists(self, limit: int = 100, offset: int = 0) -> list[dict]:
+        items = await self.client.raw_items("/Artists", {
             "Limit": str(limit), "StartIndex": str(offset), "SortBy": "SortName",
         }, limit)
+        return [r for r in (_browse_dict(i, self.settings) for i in items) if r]
 
-    async def albums(self, limit: int = 100, offset: int = 0) -> list[Track]:
-        return await self.client.scoped("/Items", {
-            "IncludeItemTypes": "MusicAlbum", "Recursive": "true",
-            "SortBy": "AlbumArtist,SortName", "StartIndex": str(offset),
-            "Limit": str(limit),
-        }, limit)
+    async def albums(self, limit: int = 100, offset: int = 0,
+                     artist_id: str | None = None) -> list[dict]:
+        """Alben, optional gefiltert nach Kuenstler-Id (Kategorie-Filter der UI)."""
+        params = {"IncludeItemTypes": "MusicAlbum", "Recursive": "true",
+                  "SortBy": "SortName", "StartIndex": str(offset),
+                  "Limit": str(limit), "Fields": "ChildCount"}
+        if artist_id:
+            params["AlbumArtistIds"] = artist_id
+        items = await self.client.raw_items("/Items", params, limit)
+        return [r for r in (_browse_dict(i, self.settings) for i in items) if r]
 
-    async def albums_for_artist(self, artist_id: str, limit: int = 100,
-                                offset: int = 0) -> list[Track]:
-        return await self.client.scoped("/Items", {
-            "IncludeItemTypes": "MusicAlbum", "Recursive": "true",
-            "AlbumArtistIds": artist_id, "SortBy": "SortName",
-            "StartIndex": str(offset), "Limit": str(limit),
-        }, limit)
+    async def album(self, album_id: str) -> dict | None:
+        """Einzelnes Album als Browse-Zeile; None, wenn es die Id nicht gibt."""
+        item = await self.client.request(
+            "GET", f"/Items/{quote(album_id, safe='')}",
+            {"Fields": "PrimaryImageTag,ChildCount"}, allow_404=True)
+        return _browse_dict(item, self.settings) if item else None
 
     async def album_tracks(self, album_id: str, limit: int = 200,
                            offset: int = 0) -> list[Track]:
@@ -503,14 +584,22 @@ class JellyfinLibrary:
             "StartIndex": str(offset), "Limit": str(limit),
         }, limit)
 
-    async def playlists(self, limit: int = 100, offset: int = 0) -> list[Track]:
+    async def playlists(self, limit: int = 100, offset: int = 0) -> list[dict]:
         """Jellyfin-Playlists als Liste (B5). Seit 10.8 sind Playlists normale
         Items der Art ``Playlist``; das alte ``/Users/{id}/Playlists`` wurde
         entfernt – /Items läuft auf 10.8 bis 12 gleich."""
-        return await self.client.scoped("/Items", {
+        items = await self.client.raw_items("/Items", {
             "IncludeItemTypes": "Playlist", "Recursive": "true",
-            "StartIndex": str(offset), "Limit": str(limit),
+            "StartIndex": str(offset), "Limit": str(limit), "Fields": "ChildCount",
         }, limit)
+        return [r for r in (_browse_dict(i, self.settings) for i in items) if r]
+
+    async def playlist(self, playlist_id: str) -> dict | None:
+        """Einzelne Playlist-Kopfzeile; None, wenn es die Id nicht gibt."""
+        item = await self.client.request(
+            "GET", f"/Items/{quote(playlist_id, safe='')}",
+            {"Fields": "PrimaryImageTag,ChildCount"}, allow_404=True)
+        return _browse_dict(item, self.settings) if item else None
 
     async def playlist_tracks(self, playlist_id: str, limit: int = 500,
                               offset: int = 0) -> list[Track]:
