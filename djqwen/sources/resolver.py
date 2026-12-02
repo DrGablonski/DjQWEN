@@ -194,11 +194,16 @@ class Resolver(Materializer):
         return hits[0] if hits else None
 
     async def _resolve_direct(self, query: str) -> Track | None:
-        """Verweis-Formate und lokale Pfade ohne Suche auflösen."""
+        """Verweis-Formate und lokale Pfade ohne Suche auflösen.
+
+        None = keine Verweis-Form (dann regulär suchen). Ein erkannter, aber
+        nicht auflösbarer Verweis (``yt:unbekannt``, tote YouTube-URL) wirft
+        ``MediaError`` – ``resolve`` garantiert sonst einen Track zurück.
+        """
         lowered = query.lower()
         vid = find_video_id(query)
         if vid and ("youtube" in lowered or "youtu.be" in lowered):
-            return await self._get_or_none(TrackRef(SourceKind.YOUTUBE, vid))
+            return await self._require(TrackRef(SourceKind.YOUTUBE, vid))
         for prefix, kind in (("yt:", SourceKind.YOUTUBE),
                              ("youtube:", SourceKind.YOUTUBE),
                              ("jellyfin:", SourceKind.JELLYFIN),
@@ -211,15 +216,21 @@ class Resolver(Materializer):
                 if kind is SourceKind.FILE and not self.has(SourceKind.FILE):
                     # Eine gegebene Datei brauchen keine eingebaute Quelle.
                     return self._file_track(ident)
-                return await self._get_or_none(ref)
+                return await self._require(ref)
         if lowered.startswith(("http://", "https://")):
             if vid:
-                return await self._get_or_none(TrackRef(SourceKind.YOUTUBE, vid))
+                return await self._require(TrackRef(SourceKind.YOUTUBE, vid))
             raise MediaError("Diese URL kenne ich nicht – bitte YouTube-Link.")
         if query.startswith("/") or lowered.startswith(("\\\\", "drive:")):
             if os.path.isfile(query):
                 return self._file_track(query)
         return None
+
+    async def _require(self, ref: TrackRef) -> Track:
+        track = await self.get(ref)
+        if track is None:
+            raise MediaError(f"Verweis nicht aufloesbar: {ref}")
+        return track
 
     async def _get_or_none(self, ref: TrackRef) -> Track | None:
         track = await self.get(ref)
