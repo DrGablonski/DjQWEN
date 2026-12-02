@@ -31,7 +31,7 @@ build-backend = "setuptools.build_meta"
 include = ["djqwen*"]
 
 [tool.setuptools.package-data]
-djqwen = ["static/*", "baer_assets/*", "baer_assets/*/*"]
+djqwen = ["baer_assets/*", "baer_assets/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
