@@ -1,7 +1,9 @@
 #!/bin/bash
 # Baut aus dem SwiftPM-Release-Binary DjQwen.app (idempotent, ohne Netz).
 # Icons werden bei Bedarf aus Assets/musikbot-pink-mac.svg neu gerastert
-# (sips + iconutil). Ergebnis: build/DjQwen.app, ad-hoc signiert.
+# (sips + iconutil). Baer-Sprites liegen bereits in Sources/DjQwen/Resources
+# (baer_*.png, aus djqwen/baer_assets) und landen im Ressourcen-Bundle.
+# Ergebnis: build/DjQwen.app, ad-hoc signiert (oder mit $SIGN_IDENTITY).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -39,6 +41,18 @@ for spec in "TrayIcon.png:36" "CoverIcon.png:256"; do
     fi
 done
 
+# Baer-Sprites aktualisieren, falls das Python-Paket neuere Bilder hat.
+if [ -d ../djqwen/baer_assets ]; then
+    for pose in idle cheer jump talk; do
+        src=../djqwen/baer_assets/$pose/000.png
+        dst=$RES/baer_$pose.png
+        if [ -f "$src" ] && { [ ! -f "$dst" ] || [ "$src" -nt "$dst" ]; }; then cp "$src" "$dst"; fi
+    done
+    if [ -f ../djqwen/baer_assets/club.jpg ] && [ ../djqwen/baer_assets/club.jpg -nt "$RES/baer_club.jpg" ]; then
+        cp ../djqwen/baer_assets/club.jpg "$RES/baer_club.jpg"
+    fi
+fi
+
 # ---------------------------------------------------------------- 2) Build
 swift build -c release
 
@@ -48,7 +62,13 @@ BIN=$(swift build -c release --show-bin-path)
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/DjQwen" "$APP/Contents/MacOS/DjQwen"
-[ -d "$BIN/DjQwen_DjQwen.bundle" ] && cp -R "$BIN/DjQwen_DjQwen.bundle" "$APP/Contents/Resources/"
+# Ressourcen-Bundle (Icons, Baer-Sprites). Die App sucht es in Contents/Resources
+# (siehe Core/Resources.swift) – NICHT im App-Root, das bricht die Signatur.
+if [ -d "$BIN/DjQwen_DjQwen.bundle" ]; then
+    cp -R "$BIN/DjQwen_DjQwen.bundle" "$APP/Contents/Resources/"
+else
+    echo "WARNUNG: DjQwen_DjQwen.bundle fehlt – Icons/Baer fehlen in der App." >&2
+fi
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -61,22 +81,25 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleIdentifier</key><string>com.gho.djqwen</string>
 	<key>CFBundleExecutable</key><string>DjQwen</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.1.0</string>
-	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleShortVersionString</key><string>0.2.0</string>
+	<key>CFBundleVersion</key><string>2</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+	<key>NSHumanReadableCopyright</key><string>DjQwen</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>NSAppTransportSecurity</key>
-	<dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+	<dict>
+		<key>NSAllowsLocalNetworking</key><true/>
+		<!-- Jellyfin im Heimnetz oft per http:// (Verbindungstest der Einstellungen) -->
+		<key>NSAllowsArbitraryLoads</key><true/>
+	</dict>
 </dict>
 </plist>
 PLIST
 
-# Baer-Bildpaket ins Bundle (Quellordner vorhanden?). Darf spaeter 16 MB werden.
-if [ -d ../djqwen/baer_assets ]; then
-    rm -rf "$APP/Contents/Resources/baer_assets"
-    cp -R ../djqwen/baer_assets "$APP/Contents/Resources/baer_assets"
-fi
-
-codesign -s - --force --deep "$APP"
+# Signieren: ad-hoc (Standard) oder mit Entwickler-ID ($SIGN_IDENTITY).
+# Hinweis: Bei ad-hoc-Signatur fragt der Schluesselbund nach jedem Neubau einmal
+# nach, ob DjQwen auf die gespeicherten Schluessel zugreifen darf.
+codesign -s "${SIGN_IDENTITY:--}" --force --deep "$APP"
 echo "Fertig: $APP"
