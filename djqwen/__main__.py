@@ -8,12 +8,18 @@
 
 from __future__ import annotations
 
+import os
+
+# Der Kern rechnet nur kleine Bloecke; ein BLAS-Threadpool pro Kern bringt nichts, verbrennt
+# aber auf Rechnern mit vielen Kernen dauerhaft CPU (Spin-Wait). Vor dem numpy-Import setzen.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
 import argparse
 import asyncio
 import importlib
 import logging
 import logging.handlers
-import os
 import signal
 import sys
 from typing import Any
@@ -107,7 +113,7 @@ async def play(cfg: Config, query: str, *, no_audio: bool) -> int:
     from .app import Core
     from .model import PlayState
 
-    core = Core(cfg, no_audio=no_audio)
+    core = Core(cfg, no_audio=no_audio, persist_queue=False)   # Queue der App nicht anfassen
     await core.start()
     sub = core.bus.subscribe()
     stop = asyncio.Event()

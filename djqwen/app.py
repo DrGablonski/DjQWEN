@@ -89,8 +89,9 @@ def queue_item_from_json(d: dict) -> QueueItem:
 
 class Core:
     def __init__(self, config: Config, *, output: AudioOutput | None = None,
-                 no_audio: bool = False) -> None:
+                 no_audio: bool = False, persist_queue: bool = True) -> None:
         self.config = config
+        self.persist_queue = persist_queue
         self.no_audio = no_audio
         self._output_override = output
         self.bus = EventBus()
@@ -201,7 +202,8 @@ class Core:
         await asyncio.to_thread(self.engine.start)
 
         self.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20, connect=5))
-        self._restore_queue()
+        if self.persist_queue:
+            self._restore_queue()
         self._update_static_health()
         self._loops = [
             self.loop.create_task(self._health_loop(), name="djqwen-health"),
@@ -536,7 +538,7 @@ class Core:
 
     # ---------------------------------------------------------------- Queue-Persistenz
     def _schedule_save(self) -> None:
-        if self.loop is None or not self.started:
+        if self.loop is None or not self.started or not self.persist_queue:
             return
         if self._save_handle is None:
             self._save_handle = self.loop.call_later(1.0, self._save_queue_cb)
@@ -564,7 +566,7 @@ class Core:
         }
 
     def _save_queue(self) -> None:
-        if self.db is None or self.controller is None:
+        if self.db is None or self.controller is None or not self.persist_queue:
             return
         self.db.save_queue_state(self.queue_state())
 
