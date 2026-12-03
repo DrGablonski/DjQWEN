@@ -89,7 +89,7 @@ class Moderator:
         self.templates = templates or TemplateModerator(
             dj=self.settings.dj_name, tz=self.settings.timezone)
         self._transition_count = 0
-        self._last_shout_at = 0.0
+        self._last_shout_at = float("-inf")   # erster Zuruf nie gesperrt (monotonic kann klein sein)
         self._recent: deque[str] = deque(maxlen=self.settings.max_recent)
 
     @property
