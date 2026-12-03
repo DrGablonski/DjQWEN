@@ -67,6 +67,7 @@ struct DjQwenApp: App {
 }
 
 /// Menue „Wiedergabe“ + Navigation mit Tastaturkuerzeln (Leertaste: siehe KeyMonitor).
+@MainActor
 struct PlaybackCommands: Commands {
     let store: AppStore
 

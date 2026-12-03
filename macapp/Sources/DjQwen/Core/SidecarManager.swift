@@ -119,6 +119,9 @@ final class SidecarManager {
         env["DJQWEN_PORT"] = String(port)
         env["PYTHONUNBUFFERED"] = "1"
         env["DJQWEN_LOG_DIR"] = AppConfig.logDirectory.path
+        env["PATH"] = AppConfig.extendedPATH(env["PATH"])
+        if !AppConfig.piperBin.isEmpty { env["DJQWEN_PIPER_BIN"] = AppConfig.piperBin }
+        if !AppConfig.piperVoice.isEmpty { env["DJQWEN_PIPER_VOICE"] = AppConfig.piperVoice }
         // Nicht-geheime Verbindungsdaten (App ist hier die Quelle der Wahrheit).
         let jfURL = AppConfig.jellyfinURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !jfURL.isEmpty { env["DJQWEN_JELLYFIN_URL"] = jfURL }

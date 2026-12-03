@@ -249,6 +249,8 @@ struct PathSettings: View {
     @State private var python = UserDefaults.standard.string(forKey: AppConfig.Key.python) ?? ""
     @State private var repo = UserDefaults.standard.string(forKey: AppConfig.Key.repo) ?? ""
     @State private var port = UserDefaults.standard.integer(forKey: AppConfig.Key.port)
+    @State private var piperBin = UserDefaults.standard.string(forKey: AppConfig.Key.piperBin) ?? ""
+    @State private var piperVoice = UserDefaults.standard.string(forKey: AppConfig.Key.piperVoice) ?? ""
     @State private var note: String?
     @State private var noteIsError = false
 
@@ -265,6 +267,18 @@ struct PathSettings: View {
             } footer: {
                 Text("Gestartet wird `<Python> -m djqwen serve --port <Port>`. Leer = Standard. "
                      + "Umgebungsvariablen DJQWEN_PYTHON/DJQWEN_REPO/DJQWEN_PORT haben Vorrang.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                pathField("Piper-Programm", text: $piperBin, placeholder: "piper (Homebrew/~/.local/bin wird gesucht)",
+                          directory: false)
+                pathField("Stimme (.onnx)", text: $piperVoice, placeholder: "Standard: de_DE-thorsten-medium",
+                          directory: false)
+            } header: {
+                Text("DJ-Stimme (Piper)")
+            } footer: {
+                Text("Leer = automatisch. Ohne Piper moderiert DjQwen nur im Chat; der Status zeigt dann „TTS“ als gestört.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -318,6 +332,10 @@ struct PathSettings: View {
         let rp = repo.trimmingCharacters(in: .whitespacesAndNewlines)
         if py.isEmpty { d.removeObject(forKey: AppConfig.Key.python) } else { d.set(py, forKey: AppConfig.Key.python) }
         if rp.isEmpty { d.removeObject(forKey: AppConfig.Key.repo) } else { d.set(rp, forKey: AppConfig.Key.repo) }
+        for (value, key) in [(piperBin, AppConfig.Key.piperBin), (piperVoice, AppConfig.Key.piperVoice)] {
+            let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if v.isEmpty { d.removeObject(forKey: key) } else { d.set(v, forKey: key) }
+        }
         if port == 0 {
             d.removeObject(forKey: AppConfig.Key.port)
         } else if (1024...65535).contains(port) {

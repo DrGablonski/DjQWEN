@@ -409,7 +409,8 @@ final class AppStore {
     func moveQueue(from source: IndexSet, to destination: Int) {
         guard let from = source.first, queue.items.indices.contains(from) else { return }
         let item = queue.items[from]
-        queue.items.move(fromOffsets: source, toOffset: destination)
+        // Der Kern verschiebt je Aufruf genau einen Eintrag -> auch optimistisch nur einen.
+        queue.items.move(fromOffsets: IndexSet(integer: from), toOffset: destination)
         let finalIndex = queue.items.firstIndex(where: { $0.id == item.id }) ?? destination
         guard let api else { return }
         Task {
@@ -528,8 +529,18 @@ final class AppStore {
     private static func describeAction(_ a: JSONValue) -> String? {
         if let s = a.stringValue { return s }
         guard let o = a.objectValue else { return nil }
-        let name = o["tool"]?.stringValue ?? o["name"]?.stringValue ?? o["type"]?.stringValue ?? "Aktion"
+        // Kern-Format: {"action": name, ...args} (dj/assistant.py); aeltere Formen tolerieren.
+        let name = o["action"]?.stringValue ?? o["tool"]?.stringValue ?? o["name"]?.stringValue
+            ?? o["type"]?.stringValue ?? "Aktion"
         if let summary = o["summary"]?.stringValue ?? o["text"]?.stringValue { return "\(name): \(summary)" }
+        if o["action"] != nil {
+            let skip: Set<String> = ["action", "ref", "ok", "error"]
+            let parts: [String] = o.sorted { $0.key < $1.key }.compactMap { entry -> String? in
+                guard !skip.contains(entry.key), let text = entry.value.stringValue else { return nil }
+                return entry.key == "title" ? text : "\(entry.key) \(text)"
+            }
+            return parts.isEmpty ? name : "\(name): \(parts.joined(separator: ", "))"
+        }
         if let args = o["args"]?.objectValue ?? o["arguments"]?.objectValue {
             let parts = args.sorted { $0.key < $1.key }.compactMap { k, v in v.stringValue.map { "\(k)=\($0)" } }
             return "\(name)(\(parts.joined(separator: ", ")))"

@@ -137,7 +137,7 @@ struct ScrubberView: View {
                     in: 0...max(duration, 1),
                     onEditingChanged: { editing in
                         if editing {
-                            dragValue = live
+                            if !dragging { dragValue = live }   // Klickwert aus `set:` nicht ueberschreiben
                             dragging = true
                         } else {
                             dragging = false

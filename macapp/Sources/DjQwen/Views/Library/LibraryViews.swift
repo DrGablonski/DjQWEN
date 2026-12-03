@@ -40,7 +40,7 @@ struct ArtistsView: View {
     @State private var filter = ""
 
     var body: some View {
-        LoadingView(id: "artists", load: { api in try await api.library("artists", limit: 2000).items }) { (artists: [BrowseItem]) in
+        LoadingView(id: "artists", load: { api in try await api.library("artists", limit: 1000).items }) { (artists: [BrowseItem]) in
             let shown = filter.isEmpty ? artists
                 : artists.filter { $0.name.localizedCaseInsensitiveContains(filter) }
             VStack(spacing: 0) {

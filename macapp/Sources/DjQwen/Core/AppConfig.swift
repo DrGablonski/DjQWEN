@@ -14,6 +14,8 @@ enum AppConfig {
         static let llmActiveProfile = "llm.activeProfile"
         static let appearance = "ui.appearance"
         static let showBaer = "ui.showBaer"
+        static let piperBin = "tts.piperBin"
+        static let piperVoice = "tts.piperVoice"
     }
 
     private static var env: [String: String] { ProcessInfo.processInfo.environment }
@@ -57,6 +59,25 @@ enum AppConfig {
     static var jellyfinURL: String {
         get { defaults.string(forKey: Key.jellyfinURL) ?? "" }
         set { defaults.set(newValue, forKey: Key.jellyfinURL) }
+    }
+
+    /// Piper-Programm (leer = im erweiterten PATH suchen) und Stimme (.onnx, leer = Kern-Default).
+    static var piperBin: String {
+        expand(defaults.string(forKey: Key.piperBin)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+    }
+
+    static var piperVoice: String {
+        expand(defaults.string(forKey: Key.piperVoice)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+    }
+
+    /// PATH fuer den Kern: Finder/launchd starten Apps nur mit /usr/bin:/bin:/usr/sbin:/sbin,
+    /// Homebrew-/pipx-Programme (piper, ffmpeg) laegen sonst ausserhalb.
+    static func extendedPATH(_ current: String?) -> String {
+        let home = NSHomeDirectory()
+        let extra = ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"]
+        var parts = (current ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        for dir in extra where !parts.contains(dir) { parts.append(dir) }
+        return parts.joined(separator: ":")
     }
 
     static var logDirectory: URL {
