@@ -48,13 +48,13 @@ class History:
         self.db = db
 
     def log(self, track: Track, *, seconds: float = 0.0,
-            skipped: bool = False) -> None:
+            skipped: bool = False, played_at: float | None = None) -> None:
         """Eine Wiedergabe buchen; ``seconds`` = tatsächlich gespielt (Skip-
         Anteil für C6), ``skipped`` vom User gesetzt (Next/Abort)."""
         self.log_ref(
             str(track.ref), title=track.title, artist=track.artist,
             source=track.ref.source.value, duration=track.duration,
-            seconds=seconds, skipped=skipped)
+            seconds=seconds, skipped=skipped, played_at=played_at)
 
     def log_ref(self, ref: str, *, title: str = "", artist: str = "",
                 source: str = "", duration: float = 0.0, seconds: float = 0.0,
@@ -91,7 +91,7 @@ class History:
 
     def last_played_any(self, bare_id: str) -> float | None:
         row = self.db.query_one(
-            "SELECT played_at FROM plays WHERE ref = ? OR ref LIKE ? "
+            "SELECT played_at FROM plays WHERE ref = ? OR ref LIKE ? ESCAPE '\\' "
             "ORDER BY played_at DESC, id DESC LIMIT 1",
             (bare_id, "%:" + _like_escape(bare_id)))
         return float(row["played_at"]) if row else None
@@ -99,13 +99,13 @@ class History:
     def play_count_any(self, bare_id: str, *, include_skips: bool = True) -> int:
         where = "" if include_skips else "AND skipped = 0 "
         row = self.db.query_one(
-            "SELECT COUNT(*) AS n FROM plays WHERE (ref = ? OR ref LIKE ?) "
+            "SELECT COUNT(*) AS n FROM plays WHERE (ref = ? OR ref LIKE ? ESCAPE '\\') "
             + where, (bare_id, "%:" + _like_escape(bare_id)))
         return int(row["n"]) if row else 0
 
     def skip_count_any(self, bare_id: str) -> int:
         row = self.db.query_one(
-            "SELECT COUNT(*) AS n FROM plays WHERE (ref = ? OR ref LIKE ?) "
+            "SELECT COUNT(*) AS n FROM plays WHERE (ref = ? OR ref LIKE ? ESCAPE '\\') "
             "AND skipped = 1", (bare_id, "%:" + _like_escape(bare_id)))
         return int(row["n"]) if row else 0
 
