@@ -117,6 +117,51 @@ Fehler: `{"error": "...", "code": "..."}` mit 4xx/5xx. `GET /healthz` ohne Auth.
 - `download`: `{"ref", "progress", "state", "error"?}` · `health`: wie `state.health` · `error`: `{"message","where"}`
 - Track-JSON = `Track.to_json()`, QueueItem-JSON = `QueueItem.to_json()`.
 
+### 5a. Umsetzung WP5 – Praezisierungen und Abweichungen (Stand 03.12.2026)
+
+Alle Endpunkte aus §4 sowie die Annahmen 1–15 aus `macapp/README.md` sind umgesetzt. Was der
+Plan offen liess bzw. wo die Umsetzung abweicht:
+
+- **Zusaetzliche Endpunkte** (aus den App-Annahmen): `GET /playlists/{name}`,
+  `DELETE /playlists/{name}`, `DELETE /playlists/{name}/tracks/{ref}`,
+  `GET /library/albums?artist_id=`. Lokale Playlists werden ueber den **Namen** adressiert.
+- **Listen** kommen als `{"items": [...]}` (`/library/*`, `/playlists`, `/history`); Browse-Zeilen
+  tragen zusaetzlich `ref` (`jellyfin:<id>`) und `type` (`artist|album|playlist`), Titel in
+  `recent`/`random` `type: "track"`. `total` wird nicht geliefert (Jellyfin-Gesamtzahl unbekannt).
+- **Suche:** `results` hat immer `jellyfin` und `youtube`; mit konfigurierten `file_roots`
+  zusaetzlich `file`. Eine ausgefallene Quelle liefert `[]`, nie 5xx.
+- **`health`-Werte** sind Objekte `{"ok": true|false|null, "detail": "..."}`
+  (`null` = nicht konfiguriert/aus). Das Event `health` kommt nur bei Aenderung; LLM wird beim Start
+  und dann alle 5 min per Mini-Anfrage geprueft (sonst aus dem Ergebnis echter Aufrufe).
+- **Player-Befehle blockieren nicht:** `POST /play`, `/player/next|previous|play|toggle` und
+  `dj_mode` warten hoechstens ~0,3 s; dauert das Beschaffen laenger (Download), antwortet die API
+  mit dem aktuellen Zustand (`loading`) und der Rest kommt per Event. Fehler danach -> Event `error`.
+- **`/history`-Eintraege** enthalten zusaetzlich `seconds` und `skipped`. Skip = Nutzer hat
+  den Titel per next/previous/stop/play-now abgeloest; natuerliches Ende zaehlt als ganz gehoert.
+- **`/stats`** liefert `total_plays`, `total_skips`, `unique_tracks`, `listened_seconds`,
+  `cache_bytes`, `first_play`, `last_play`, `top_artists`/`top_tracks`/`most_skipped`
+  (`{name|title, count}`).
+- **`/settings`** enthaelt genau die vier Laufzeit-Schluessel (Annahme 10); unbekannte
+  Schluessel -> 400 `unknown_setting`, ungueltige Werte -> 400 `bad_value`. Gespeichert in der
+  DB-Tabelle `settings`, gewinnen gegen TOML/Env.
+- **Sicherheit:** Anfragen mit `Origin`-Kopf werden mit 403 `origin_forbidden` abgelehnt (die App
+  sendet keinen; Ausnahmen per `DJQWEN_ALLOWED_ORIGINS`). Bei Loopback-Bindung wird zusaetzlich ein
+  fremder `Host` abgelehnt (DNS-Rebinding). `?token=` gilt nur fuer `/api/v1/events`.
+- **WebSocket:** pro Client Schlange mit 256 Plaetzen; `position`/`beat` werden zusammengefasst
+  (nur das neueste liegt an), bei Ueberlauf fallen zuerst diese, dann die aeltesten anderen
+  Ereignisse. Haengt ein Client > 5 s beim Senden, wird er getrennt.
+- **Queue-Persistenz:** `queue_state` (aktueller Titel vorn + kommende, Shuffle/Repeat/DJ-Modus,
+  Lautstaerke). Beim Start pausiert wiederhergestellt (`stopped`, Queue gefuellt); die Position
+  im Titel wird **nicht** wiederhergestellt (Controller hat kein `start_at` fuer `play`).
+- **DJ-Modus-Kaltstart:** `RadioProvider` braucht eine Saat. Ohne Session-Historie nimmt der Core
+  den gespeicherten Verlauf, findet das Radio dann nichts, kommen Jellyfin-Zufallstitel
+  (`app.RadioWithFallback`).
+- **Artwork:** `/artwork/{ref}` liefert immer JPEG (`?size=` = laengste Kante), Cache unter
+  `<cache_dir>/artwork`. Fehlt ein Cover: 404 `no_artwork`.
+- **Logs:** stderr + `<log_dir>/djqwen-core.log` (rotierend); `core.log` gehoert der App.
+- **CLI:** `djqwen serve` verweigert ohne `DJQWEN_TOKEN` den Start (Exit 2), ausser `--insecure`.
+  Der CLI-Einstieg setzt `OPENBLAS_NUM_THREADS=1` (sonst Spin-Wait-CPU-Last auf Mehrkernrechnern).
+
 ## 6. Qualitaetsregeln (alle WPs)
 
 - Python 3.12, Typannotationen, deutsche Kommentare/Docstrings wie im Bestand, ASCII-Umlaute
