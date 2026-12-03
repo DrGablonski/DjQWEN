@@ -43,8 +43,11 @@ def tracks_seen(events: list[dict]) -> list[str]:
     return [e["data"]["track"]["title"] for e in events if e["type"] == "track"]
 
 
-async def test_suche_play_crossfade_verlauf_events(harness):
-    h = harness
+async def test_suche_play_crossfade_verlauf_events(make_harness):
+    # 8-s-Titel: mit funktionierendem track_ending beginnt die Ueberblendung zu Beta frueh
+    # (Restzeit <= crossfade); bei 4 s laege zwischen track(Alpha) und track(Beta) kein
+    # position-Takt (1 s) mehr.
+    h = await make_harness(seconds=8.0, speed=4.0)
     c = h.client
     # Auth: ohne Token kein WebSocket, keine API
     assert (await c.get("/api/v1/events")).status == 401

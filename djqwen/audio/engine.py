@@ -422,6 +422,10 @@ class Engine:
         self._state = PlayState.STOPPED
         self._volume = max(0.0, min(s.max_volume, s.volume))
         self._queued_id: int | None = None
+        # Generation der Wiedergabe: load()/stop() zaehlen hoch. Ein queue_next, das VOR einem
+        # load()/stop() begonnen hat (Medium oeffnet noch im Thread), ist danach veraltet und
+        # wird verworfen – sonst landete sein Befehl hinter dem Stop/Install im Mixer.
+        self._epoch = 0
         # Mixer-Zustand (nur Mixer-Thread)
         self._main: Deck | None = None
         self._next: Deck | None = None
@@ -439,6 +443,8 @@ class Engine:
         self._voice_pcm: np.ndarray | None = None
         self._voice_i = 0
         self._voice_delay = 0
+        self._voice_cut = Ramp(1.0)          # Ausblenden bei cancel_voice()
+        self._voice_cancel = False
         self._vol_cur = self._volume / 100.0
         self._lim_gain = 1.0
         self._prev_block: np.ndarray | None = None
@@ -575,7 +581,10 @@ class Engine:
             raise
         deck = Deck(next(self._ids), playable, dec, s, start_frame=start_frame,
                     trim_lead=trim_lead, gain_db=gain_db, estimate_gain=estimate)
-        self._decks_all = [d for d in self._decks_all if d.thread.is_alive()] + [deck]
+        with self._lock:      # load/queue_next laufen in verschiedenen Threads
+            # noch nicht gestartete Decks (ident None) behalten – sie starten gleich
+            self._decks_all = [d for d in self._decks_all
+                               if d.thread.ident is None or d.thread.is_alive()] + [deck]
         deck.start()
         return deck
 
@@ -590,6 +599,7 @@ class Engine:
             installed.set()
 
         with self._lock:
+            self._epoch += 1
             self._state = PlayState.PLAYING
             self._queued_id = None
             self._cmds.append(install)
@@ -605,11 +615,28 @@ class Engine:
                 self._queued_id = None
                 self._cmds.append(lambda: self._cmd_set_next(None))
             return None
+        with self._lock:
+            epoch = self._epoch
         deck = self._make_deck(playable, 0.0, trim=True)
         with self._lock:
-            self._queued_id = deck.id
-            self._cmds.append(lambda: self._cmd_set_next(deck))
+            stale = epoch != self._epoch
+            if not stale:
+                self._queued_id = deck.id
+                self._cmds.append(lambda: self._cmd_set_next(deck))
+        if stale:
+            log.debug("queue_next von load()/stop() ueberholt – Deck %s verworfen", deck.id)
+            deck.close()
+            return None
         return deck.id
+
+    def withdraw(self, deck_id: int) -> None:
+        """Ein per ``queue_next`` vorgemerktes Deck zuruecknehmen – auch wenn es inzwischen schon
+        laeuft (Titel war zu Ende -> Direktstart, oder Ueberblendung hat begonnen); dann wird es
+        kurz ausgeblendet (``track_finished`` reason=stopped). Andere Decks bleiben unberuehrt."""
+        with self._lock:
+            if self._queued_id == deck_id:
+                self._queued_id = None
+            self._cmds.append(lambda: self._cmd_withdraw(deck_id))
 
     def crossfade_now(self, seconds: float | None = None) -> bool:
         """Sofort zum vorgemerkten Nachfolger ueberblenden. False = keiner vorgemerkt."""
@@ -637,6 +664,7 @@ class Engine:
 
     def stop(self, fade: float = 0.4) -> None:
         with self._lock:
+            self._epoch += 1
             self._state = PlayState.STOPPED
             self._queued_id = None
             self._cmds.append(lambda: self._cmd_stop(fade))
@@ -655,6 +683,11 @@ class Engine:
             return
         clip = VoiceClip(pcm=pcm, text=clip.text, kind=clip.kind)
         self._submit(lambda: self._voices.append((clip, duck_db)))
+
+    def cancel_voice(self, fade: float = 0.08) -> None:
+        """Laufende Ansage kurz ausblenden und beenden, wartende verwerfen, Ducking loesen.
+        Meldet ``engine.voice_finished`` fuer die abgebrochene Ansage."""
+        self._submit(lambda: self._cmd_cancel_voice(fade))
 
     # ------------------------------------------------------------ Befehls-Ausfuehrung (Mixer)
     def _cmd_install(self, deck: Deck, fade_in: float) -> None:
@@ -700,6 +733,22 @@ class Engine:
                     self._state = PlayState.PLAYING
             self._started(deck, 0.0)
 
+    def _cmd_withdraw(self, deck_id: int) -> None:
+        if self._next is not None and self._next.id == deck_id:
+            self._discard(self._next)
+            self._next = None
+            return
+        main = self._main
+        if main is None or main.id != deck_id:
+            return
+        self._main = None
+        main.finish_reason = "stopped"
+        main.cut.go(0.0, int(max(self.settings.cut_fade, self.settings.min_ramp) * SR), "lin")
+        self._fading.append(main)
+        with self._lock:
+            if not self._cmds:
+                self._state = PlayState.STOPPED
+
     def _cmd_crossfade_now(self, seconds: float) -> None:
         if self._next is None:
             return
@@ -735,6 +784,29 @@ class Engine:
             else:
                 d.cut.go(0.0, int(max(fade, self.settings.min_ramp) * SR), "lin")
                 self._fading.append(d)
+
+    def _cmd_cancel_voice(self, fade: float) -> None:
+        self._voices.clear()
+        if self._voice is None:
+            if self._duck.target < 1.0:
+                self._duck.go(1.0, int(self.settings.duck_release * SR), "lin")
+            return
+        if self._voice_i == 0:          # noch nichts zu hoeren -> sofort beenden
+            self._end_voice()
+            return
+        self._voice_cancel = True
+        self._voice_cut.go(0.0, max(1, int(max(fade, self.settings.min_ramp) * SR)), "lin")
+
+    def _end_voice(self) -> None:
+        clip = self._voice
+        self._voice = None
+        self._voice_pcm = None
+        self._voice_cancel = False
+        self._voice_cut.set(1.0)
+        if clip is not None:
+            self._emit("engine.voice_finished", text=clip.text, kind=clip.kind)
+        if not self._voices:
+            self._duck.go(1.0, int(self.settings.duck_release * SR), "lin")
 
     def _cmd_seek(self, seconds: float) -> None:
         if self._main is None:
@@ -1014,15 +1086,16 @@ class Engine:
                 pcm = self._voice_pcm
                 take = min(n - off, len(pcm) - self._voice_i)
                 if take > 0:
-                    out[off:off + take] += pcm[self._voice_i:self._voice_i + take]
+                    seg = pcm[self._voice_i:self._voice_i + take]
+                    g = self._voice_cut.take(take)
+                    if isinstance(g, np.ndarray):
+                        seg = seg * g[:, None]
+                    elif g != 1.0:
+                        seg = seg * np.float32(g)
+                    out[off:off + take] += seg
                     self._voice_i += take
-                if self._voice_i >= len(pcm):
-                    clip = self._voice
-                    self._voice = None
-                    self._voice_pcm = None
-                    self._emit("engine.voice_finished", text=clip.text, kind=clip.kind)
-                    if not self._voices:
-                        self._duck.go(1.0, int(s.duck_release * SR), "lin")
+                if self._voice_i >= len(pcm) or (self._voice_cancel and self._voice_cut.at_zero()):
+                    self._end_voice()
         return out
 
     def _limit_and_write(self, block: np.ndarray, marker: tuple[int | None, int]) -> None:

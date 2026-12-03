@@ -376,3 +376,66 @@ def test_null_output_realtime_pace():
     time.sleep(0.3)
     out.stop()
     assert 0.2 * SR < out.pulled_frames < 0.45 * SR
+
+
+def test_make_deck_concurrent_registration_loses_no_deck(rig, tones):
+    """_decks_all wird aus mehreren Threads ergaenzt – kein Deck darf verloren gehen."""
+    a = tones("a", [(2.0, 440, 0.5)])
+    b = tones("b", [(2.0, 660, 0.5)])
+    r = rig(settings=settings())
+    eng = r.engine
+    b_done = threading.Event()
+    a_thread = {}
+
+    class SlowThread:
+        def is_alive(self):
+            if threading.get_ident() == a_thread.get("id"):
+                b_done.wait(0.5)       # Thread A wird mitten in der Neuzuweisung unterbrochen
+            return True
+
+        ident = 1
+
+        def join(self, timeout=None):
+            pass
+
+    class Dummy:
+        thread = SlowThread()
+
+        def close(self):
+            pass
+    eng._decks_all.append(Dummy())
+    made = {}
+
+    def run_a():
+        a_thread["id"] = threading.get_ident()
+        made["a"] = eng._make_deck(make_playable(a), 0.0, True)
+
+    def run_b():
+        made["b"] = eng._make_deck(make_playable(b), 0.0, True)
+        b_done.set()
+    ta = threading.Thread(target=run_a)
+    ta.start()
+    time.sleep(0.05)
+    tb = threading.Thread(target=run_b)
+    tb.start()
+    ta.join(5)
+    tb.join(5)
+    assert made["a"] in eng._decks_all and made["b"] in eng._decks_all
+    for d in (made["a"], made["b"]):
+        d.close()
+
+
+def test_cancel_voice_stops_announcement_and_releases_duck(rig, tones):
+    a = tones("a", [(20.0, 440, 0.5)])
+    r = rig(settings=settings(), speed=2.0)
+    r.engine.load(make_playable(a))
+    r.engine.say(VoiceClip(pcm=tone_pcm([(30.0, 1500, 0.2)]), text="lang"))
+    r.engine.say(VoiceClip(pcm=tone_pcm([(30.0, 1500, 0.2)]), text="danach"))
+    r.wait(lambda: r.of("engine.voice_started"))
+    r.engine.cancel_voice(0.05)
+    r.wait(lambda: r.of("engine.voice_finished"), timeout=1.0)
+    time.sleep(0.3)
+    assert [e.data["text"] for e in r.of("engine.voice_started")] == ["lang"]
+    assert [e.data["text"] for e in r.of("engine.voice_finished")] == ["lang"]
+    r.wait(lambda: r.engine._duck.value > 0.99, timeout=2.0)
+    r.engine.cancel_voice()          # ohne Ansage: harmlos
