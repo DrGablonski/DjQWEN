@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from djqwen.library.db import Database, source_kind_from_value
+from djqwen.library.db import MIGRATIONS, Database, source_kind_from_value
 from djqwen.model import SourceKind, Track, TrackRef
 
 
@@ -90,7 +90,7 @@ def test_migrations_idempotent_and_data_survives(tmp_path):
     try:
         assert again.get_track("youtube:abc") is not None
         row = again.query_one("PRAGMA user_version")
-        assert int(row[0]) == 1
+        assert int(row[0]) == len(MIGRATIONS)
     finally:
         again.close()
 
@@ -101,3 +101,35 @@ def test_source_kind_from_value():
     assert source_kind_from_value("file") is SourceKind.FILE
     assert source_kind_from_value("revolvyx") is None
     assert source_kind_from_value("") is None
+
+
+def test_migration_scrubs_leaked_jellyfin_keys(tmp_path):
+    """Alte Datenbanken enthalten Jellyfin-artwork_url mit ApiKey (Track-Payload, Spalte,
+    gespeicherte Queue) – die Wanderung ersetzt sie durch den Proxy-Pfad."""
+    import json
+    import sqlite3
+    path = tmp_path / "alt.db"
+    db = Database(str(path))
+    leaked = "http://nas:8096/Items/a1/Images/Primary?ApiKey=geheim&maxWidth=800"
+    db.save_track(make("jellyfin:t1", artwork_url=leaked))
+    db.save_track(make("youtube:abc", artwork_url="https://i.ytimg.com/vi/abc/hq.jpg"))
+    db.save_queue_state({"current": {"track": make("jellyfin:t1", artwork_url=leaked).to_json()},
+                         "items": [{"track": make("jellyfin:t2", artwork_url=leaked).to_json()}]})
+    db.close()
+    con = sqlite3.connect(path)          # auf Schema 1 zuruecksetzen (Stand vor dem Fix)
+    con.execute("PRAGMA user_version = 1")
+    con.commit()
+    con.close()
+    db = Database(str(path))
+    try:
+        dump = "\n".join(str(tuple(r)) for t in ("tracks", "queue_state")
+                         for r in db.query(f"SELECT * FROM {t}"))
+        assert "geheim" not in dump
+        assert db.get_track("jellyfin:t1").artwork_url == "/api/v1/artwork/jellyfin:t1"
+        assert db.get_track("youtube:abc").artwork_url == "https://i.ytimg.com/vi/abc/hq.jpg"
+        st = db.load_queue_state()
+        assert st["current"]["track"]["artwork_url"] == "/api/v1/artwork/jellyfin:t1"
+        assert st["items"][0]["track"]["artwork_url"] == "/api/v1/artwork/jellyfin:t2"
+        assert json.dumps(st)
+    finally:
+        db.close()

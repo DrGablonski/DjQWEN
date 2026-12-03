@@ -20,9 +20,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Coroutine
+from typing import Any, Awaitable, Callable, Coroutine
 
 from djqwen.audio.engine import Engine
+from djqwen.redact import redact
 from djqwen.model import (Event, EventSink, Materializer, Narrator, NextTrackProvider, PlayState,
                           Playable, QueueItem, RepeatMode, Track, VoiceClip)
 
@@ -41,6 +42,7 @@ class ControllerSettings:
     skip_crossfade: float = 1.5          # next() mit vorgeladenem Nachfolger: kurze Ueberblendung
     skip_fade_in: float = 0.05           # next() ohne Vorladen: Einblenden des neuen Titels
     restart_threshold: float = 3.0       # previous(): spaeter als das -> an den Titelanfang
+    skip_commit_wait: float = 2.0        # next(): so lange auf ein laufendes Vormerken warten
     pause_fade: float = 0.15
     resume_fade: float = 0.15
     stop_fade: float = 0.4
@@ -98,6 +100,10 @@ class PlayerController:
         self._dj_text = ""
         self._closed = False
         self._started_at = 0.0
+        self._pause_pending = False      # Pause waehrend LOADING: nach dem Laden anwenden
+        # Zusatz-Kontext fuer den Narrator (WP5: Stimmung des laufenden Titels, Uhrzeit,
+        # "seit N Tagen nicht gehoert"): fn(prev, next) -> dict oder Awaitable[dict]
+        self.context_provider: Callable[[Track | None, Track], Any] | None = None
 
     # ------------------------------------------------------------ Lebenszyklus
     async def start(self) -> None:
@@ -181,6 +187,7 @@ class PlayerController:
     async def play_now(self, track: Track) -> QueueItem:
         self._ensure_loop()
         item = QueueItem(track=track, origin="user")
+        self._user_switch()
         self._retire_current()
         await self._start_item(item, narrate=False)
         return item
@@ -215,7 +222,14 @@ class PlayerController:
 
     async def next(self) -> None:
         self._ensure_loop()
+        self._user_switch()
         prep = self._prep
+        if prep is not None and prep.committing and prep.deck is None:
+            # Nachfolger wird gerade in die Engine gelegt: kurz abwarten, dann ueberblenden
+            pending = [t for t in (prep.task, *prep.tasks) if t is not None and not t.done()]
+            if pending:
+                await asyncio.wait(pending, timeout=self.settings.skip_commit_wait)
+            prep = self._prep
         if (prep is not None and prep.deck is not None and self._current is not None
                 and prep.item is not self._current and self.engine.has_next):
             # Nachfolger liegt schon in der Engine: kurz ueberblenden
@@ -237,6 +251,7 @@ class PlayerController:
 
     async def previous(self) -> None:
         self._ensure_loop()
+        self._user_switch()
         if self._current is not None and (self._position() > self.settings.restart_threshold
                                           or not self.queue.history):
             await self.seek(0.0)
@@ -259,10 +274,14 @@ class PlayerController:
         if self._state == PlayState.PLAYING:
             self.engine.pause(self.settings.pause_fade)
             self._set_state(PlayState.PAUSED)
+        elif self._state == PlayState.LOADING:
+            self._pause_pending = True           # greift, sobald der Titel geladen ist
 
     async def resume(self) -> None:
         self._ensure_loop()
-        if self._state == PlayState.PAUSED:
+        if self._state == PlayState.LOADING:
+            self._pause_pending = False
+        elif self._state == PlayState.PAUSED:
             self.engine.resume(self.settings.resume_fade)
             self._set_state(PlayState.PLAYING)
         elif self._state == PlayState.STOPPED:
@@ -271,6 +290,7 @@ class PlayerController:
     async def stop(self) -> None:
         self._ensure_loop()
         self._gen += 1
+        self._user_switch()
         self._cancel_prep()
         cur = self._current
         self._current = None
@@ -317,6 +337,20 @@ class PlayerController:
                 self._maybe_refill()
 
     # ------------------------------------------------------------ Starten
+    def _user_switch(self) -> None:
+        """Nutzer wechselt/stoppt: laufende Ansage abbrechen, gemerkte Pause verwerfen."""
+        self._pause_pending = False
+        self.engine.cancel_voice()
+
+    def _enter_playing(self) -> None:
+        """Titel ist geladen: PLAYING – oder PAUSED, falls waehrend LOADING pausiert wurde."""
+        if self._pause_pending:
+            self._pause_pending = False
+            self.engine.pause(0.0)
+            self._set_state(PlayState.PAUSED)
+        else:
+            self._set_state(PlayState.PLAYING)
+
     def _retire_current(self) -> None:
         """Aktueller Titel wird abgeloest (Nutzer): in den Verlauf."""
         if self._current is not None:
@@ -381,7 +415,7 @@ class PlayerController:
             self._register(deck, item)
             self._current_deck = deck
             self._started_at = self._now()
-            self._set_state(PlayState.PLAYING)
+            self._enter_playing()
             self._emit("track", track=item.track.to_json(), queue_item_id=item.id)
             if narr is not None:
                 self._attach_narration(deck, narr)
@@ -403,10 +437,17 @@ class PlayerController:
         return self._load_lock
 
     async def _engine_load(self, playable: Playable, gen: int, fade_in: float) -> int | None:
+        """``engine.load`` unter dem Lade-Lock. None = inzwischen ueberholt (Stop/anderer Titel)."""
         async with self._lock():
             if gen != self._gen:
                 return None
-            return await asyncio.to_thread(self.engine.load, playable, fade_in=fade_in)
+            deck = await asyncio.to_thread(self.engine.load, playable, fade_in=fade_in)
+            if gen != self._gen:
+                # Waehrend des (bis zu load_wait langen) Ladens kam Stop/Skip: das gerade
+                # installierte Deck verwerfen. Wir halten den Lock -> nichts Neueres ist geladen.
+                self.engine.stop(self.settings.skip_fade_in)
+                return None
+            return deck
 
     def _after_track_start(self) -> None:
         self._emit_queue()
@@ -445,6 +486,8 @@ class PlayerController:
             self._clips.pop(prep.deck, None)
             if self.engine.has_next:
                 self.engine.queue_next(None)
+        # Ein noch laufendes engine.queue_next nimmt _commit_prep beim Abbruch selbst zurueck
+        # (es haelt dabei den Lade-Lock, s. _queue_next_guarded).
 
     async def _run_prep(self, prep: _Prep) -> None:
         item = prep.item
@@ -509,7 +552,7 @@ class PlayerController:
             self._current_deck = deck
             self._started_at = self._now()
             self._ending_seen = False
-            self._set_state(PlayState.PLAYING)
+            self._enter_playing()
             self._emit("track", track=item.track.to_json(), queue_item_id=item.id)
             self._replay_orphans(deck)
             self._after_track_start()
@@ -518,7 +561,7 @@ class PlayerController:
             async with self._lock():
                 if self._prep is not prep:
                     return
-                deck = await asyncio.to_thread(self.engine.queue_next, prep.playable)
+                deck = await self._queue_next_guarded(prep.playable)
         except Exception as exc:  # noqa: BLE001 – Datei kaputt: naechsten Kandidaten nehmen
             if self._prep is not prep:
                 return
@@ -542,6 +585,24 @@ class PlayerController:
         self._attach_narration(deck, narr)
         self._replay_orphans(deck)
 
+    async def _queue_next_guarded(self, playable: Playable) -> int | None:
+        """``engine.queue_next`` im Thread – abbruchfest: Wird die Aufgabe abgebrochen
+        (Stop/Skip/Queue-Aenderung), laeuft der Thread trotzdem zu Ende. Dann wird hier – noch
+        unter dem Lade-Lock, also vor dem Stop/Load des Abbrechenden – auf ihn gewartet und
+        der vorgemerkte Nachfolger wieder verworfen. Sonst laege ein verwaister Nachfolger in
+        der Engine (Musik nach Stop, falscher Titel nach Skip)."""
+        fut = asyncio.ensure_future(asyncio.to_thread(self.engine.queue_next, playable))
+        try:
+            return await asyncio.shield(fut)
+        except asyncio.CancelledError:
+            try:
+                deck = await fut
+            except BaseException:  # noqa: BLE001 – Fehler des verworfenen Vormerkens egal
+                deck = None
+            if deck is not None:
+                self.engine.withdraw(deck)
+            raise
+
     # ------------------------------------------------------------ Narrator
     async def _narrate(self, prev: Track | None, item: QueueItem) -> VoiceClip | None:
         if self.narrator is None:
@@ -549,9 +610,22 @@ class PlayerController:
         ctx: dict[str, Any] = {
             "origin": item.origin,
             "dj_mode": self.dj_mode,
-            "history": [t.title for t in self.queue.history_tracks(5)],
+            "first": prev is None,
+            # Track-Objekte, neuester zuerst (so erwartet sie der Moderator)
+            "history": list(reversed(self.queue.history_tracks(5))),
             "upcoming": [it.track.title for it in self.queue.upcoming[:3]],
         }
+        if self.context_provider is not None:
+            try:
+                extra = self.context_provider(prev, item.track)
+                if asyncio.iscoroutine(extra) or isinstance(extra, asyncio.Future):
+                    extra = await extra
+                if isinstance(extra, dict):
+                    ctx.update(extra)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 – Kontext ist Beiwerk, Ansage kommt trotzdem
+                log.warning("Narrator-Kontext fehlgeschlagen", exc_info=True)
         try:
             return await asyncio.wait_for(self.narrator.transition(prev, item.track, ctx),
                                           timeout=self.settings.narrator_timeout)
@@ -648,7 +722,7 @@ class PlayerController:
     def _dispatch(self, ev: Event) -> None:
         t, d = ev.type, ev.data
         if t == "engine.error":
-            self._emit("error", message=str(d.get("message", "Audiofehler")),
+            self._emit("error", message=redact(d.get("message", "Audiofehler")),
                        where=str(d.get("where") or "audio"))
             if d.get("where") == "audio":
                 self._emit_state()
@@ -665,11 +739,13 @@ class PlayerController:
         if not isinstance(deck, int):
             return
         if deck not in self._decks:
-            if t != "engine.track_ending":
-                bucket = self._orphans.setdefault(deck, [])
-                bucket.append(ev)
-                if len(self._orphans) > 32:
-                    self._orphans.pop(next(iter(self._orphans)))
+            # Noch nicht registriert (engine.load/queue_next kehrt gerade zurueck) – puffern und
+            # nach _register nachliefern. Gilt auch fuer track_ending: kurze Titel
+            # (<= crossfade + prepare_seconds) melden es schon im ersten Block.
+            bucket = self._orphans.setdefault(deck, [])
+            bucket.append(ev)
+            if len(self._orphans) > 32:
+                self._orphans.pop(next(iter(self._orphans)))
             return
         if t == "engine.track_ending":
             if deck == self._current_deck:
@@ -679,7 +755,7 @@ class PlayerController:
                     self._maybe_refill()
                     self._schedule_prep()
                 elif prep.playable is not None and prep.deck is None:
-                    self._spawn(self._commit_prep(prep))
+                    prep.tasks.append(self._spawn(self._commit_prep(prep)))
         elif t == "engine.track_started":
             if deck != self._current_deck:
                 self._on_crossfade_started(deck)
@@ -762,7 +838,7 @@ class PlayerController:
             await self._play_from_stopped()
 
     def _report_error(self, item: QueueItem, exc: BaseException) -> None:
-        msg = f"{item.track.title or item.track.ref}: {exc}"
+        msg = redact(f"{item.track.title or item.track.ref}: {exc}")
         log.warning("Titel nicht spielbar – uebersprungen: %s", msg)
         self._emit("error", message=msg, where="playback")
 

@@ -213,18 +213,27 @@ class Resolver(Materializer):
                 if not ident:
                     return None
                 ref = TrackRef(kind, ident)
-                if kind is SourceKind.FILE and not self.has(SourceKind.FILE):
-                    # Eine gegebene Datei brauchen keine eingebaute Quelle.
-                    return self._file_track(ident)
+                if kind is SourceKind.FILE:
+                    return self._file_track_checked(ident)
                 return await self._require(ref)
         if lowered.startswith(("http://", "https://")):
             if vid:
                 return await self._require(TrackRef(SourceKind.YOUTUBE, vid))
             raise MediaError("Diese URL kenne ich nicht – bitte YouTube-Link.")
         if query.startswith("/") or lowered.startswith(("\\\\", "drive:")):
-            if os.path.isfile(query):
-                return self._file_track(query)
+            return self._file_track_checked(query)
         return None
+
+    def _file_track_checked(self, path: str) -> Track:
+        """Lokale Datei nur unter den freigegebenen Wurzeln der Dateiquelle (Review-Fund 10).
+        Ohne Dateiquelle gibt es keine – sie koennte ohnehin nicht abgespielt werden."""
+        src = self.sources.get(SourceKind.FILE)
+        if not isinstance(src, FileSource) or not src.allowed(path):
+            raise MediaError("Datei liegt nicht in einem freigegebenen Ordner (file_roots).")
+        track = self._file_track(path)
+        if track is None:
+            raise MediaError(f"Nichts gefunden: {path}")
+        return track
 
     async def _require(self, ref: TrackRef) -> Track:
         track = await self.get(ref)

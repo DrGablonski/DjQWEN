@@ -19,6 +19,7 @@ import av
 import numpy as np
 
 from djqwen.model import CHANNELS, SAMPLE_RATE, MediaError
+from djqwen.redact import redact
 
 log = logging.getLogger(__name__)
 
@@ -49,18 +50,22 @@ class Decoder:
     """
 
     def __init__(self, location: str, *, open_timeout: float = 10.0,
-                 read_timeout: float = 20.0) -> None:
+                 read_timeout: float = 20.0, headers: dict[str, str] | None = None) -> None:
         self.location = location
         options: dict[str, str] = {}
         if location.startswith(("http://", "https://")):
             # Abgerissene Streams selbst wieder aufnehmen (Jellyfin/YouTube-Direktlinks)
             options = {"reconnect": "1", "reconnect_streamed": "1",
                        "reconnect_delay_max": "5"}
+            if headers:
+                # FFmpeg-http-Option: Koepfe als "Name: Wert\r\n"-Block (Auth statt Query)
+                options["headers"] = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+        self._options = options
+        self._timeout = (open_timeout, read_timeout)
         try:
-            self._container = av.open(location, options=options,
-                                      timeout=(open_timeout, read_timeout))
+            self._container = av.open(location, options=options, timeout=self._timeout)
         except (*_AV_ERRORS, OSError, ValueError) as exc:
-            raise MediaError(f"Kann Medium nicht oeffnen: {exc}") from exc
+            raise MediaError(redact(f"Kann Medium nicht oeffnen: {exc}")) from exc
         if not self._container.streams.audio:
             self._container.close()
             raise MediaError("Das Medium enthaelt keinen Audiotrack.")
@@ -114,7 +119,12 @@ class Decoder:
             self._container.close()
         except Exception:  # noqa: BLE001
             pass
-        self._container = av.open(self.location)
+        # gleiche Optionen/Timeouts wie beim ersten Oeffnen (Auth-Koepfe, kein ewiges Haengen)
+        try:
+            self._container = av.open(self.location, options=self._options,
+                                      timeout=self._timeout)
+        except (*_AV_ERRORS, OSError, ValueError) as exc:
+            raise MediaError(redact(f"Kann Medium nicht erneut oeffnen: {exc}")) from exc
         self._stream = self._container.streams.audio[0]
         self.pos_frames = 0
         self._time_known = True
@@ -134,9 +144,9 @@ class Decoder:
                 if _INVALID_DATA is not None and isinstance(exc, _INVALID_DATA):
                     self.bad_packets += 1
                     if self.bad_packets > 200:
-                        raise MediaError(f"Zu viele defekte Pakete: {exc}") from exc
+                        raise MediaError(redact(f"Zu viele defekte Pakete: {exc}")) from exc
                     continue
-                raise MediaError(f"Lesefehler: {exc}") from exc
+                raise MediaError(redact(f"Lesefehler: {exc}")) from exc
             if packet is None or packet.size == 0 and packet.dts is None:
                 # Ende: Decoder und Resampler leeren
                 frames = self._safe_decode(None)
@@ -169,7 +179,7 @@ class Decoder:
                 return []
             if packet is None:
                 return []
-            raise MediaError(f"Dekodierfehler: {exc}") from exc
+            raise MediaError(redact(f"Dekodierfehler: {exc}")) from exc
 
     def _collect(self, outs, first_time: float | None) -> np.ndarray | None:
         if not outs:

@@ -198,6 +198,7 @@ class Core:
         provider = RadioWithFallback(self.radio, history_view, self.jellyfin_library)
         self.controller = PlayerController(self.engine, self.resolver, narrator, provider,
                                            self._controller_sink, cfg.controller_settings())
+        self.controller.context_provider = self._narration_context
         await self.controller.start()
         await asyncio.to_thread(self.engine.start)
 
@@ -230,6 +231,9 @@ class Core:
         if not self.started:
             return
         self.started = False
+        if self.youtube is not None:
+            # laufende yt-dlp-Downloads abbrechen – sonst wartet das Beenden auf sie
+            self.youtube.abort_downloads()
         for t in self._loops:
             t.cancel()
         if self._sleep_task is not None:
@@ -687,6 +691,24 @@ class Core:
         if dj_mode is not None:
             await self.run_command(ctl.set_dj_mode(bool(dj_mode)))
         self._schedule_save()
+
+    async def _narration_context(self, prev: Track | None, nxt: Track) -> dict[str, Any]:
+        """Kontext fuer die Moderation: Stimmung des (noch) laufenden Titels aus dem
+        BeatAnalyzer, Uhrzeit und wie lange der naechste Titel nicht lief."""
+        ctx: dict[str, Any] = {"hour": time.localtime().tm_hour}
+        if prev is not None and self.beat is not None:
+            summary = self.beat.song_summary()
+            if float(summary.get("seconds") or 0.0) >= 5.0:      # sonst nur Nullen
+                ctx["mood"] = summary
+        if self.history is not None:
+            try:
+                last = await asyncio.to_thread(self.history.last_played, str(nxt.ref))
+            except Exception:  # noqa: BLE001
+                log.debug("last_played fehlgeschlagen", exc_info=True)
+                last = None
+            if last is not None:
+                ctx["next_days_since"] = max(0.0, (time.time() - last) / 86400.0)
+        return ctx
 
     async def lookup_ref(self, ref: str) -> Track:
         """Ref-String -> Track: gespeicherte Metadaten, Cache, sonst die Quelle fragen."""

@@ -69,3 +69,72 @@ def test_lufs_estimate_matches_theory(tones):
     assert estimate_lufs(np.zeros((48000 * 2, 2), np.float32)) is None
     path = tones("l", [(30.0, 440, 0.25)])
     assert sample_lufs(str(path), 30.0) == pytest.approx(-12.73, abs=0.4)
+
+
+async def test_decoder_sends_headers_for_http(tmp_path):
+    """Jellyfin-Streams authentifizieren per Header (PyAV-Option ``headers``) statt Query."""
+    import asyncio
+
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    from djqwen.audio.decoder import Decoder
+    from djqwen.audio.testing import write_tone
+    from djqwen.model import MediaError
+
+    data = write_tone(tmp_path / "s.wav", [(1.0, 440, 0.4)]).read_bytes()
+    seen = []
+
+    async def handler(r):
+        seen.append(r.headers.get("Authorization"))
+        if r.headers.get("Authorization") != 'MediaBrowser Token="k1"':
+            return web.Response(status=401)
+        return web.Response(body=data, content_type="audio/wav")
+    app = web.Application()
+    app.router.add_get("/s", handler)
+    srv = TestServer(app)
+    await srv.start_server()
+    try:
+        url = str(srv.make_url("/s"))
+
+        def run():
+            dec = Decoder(url, headers={"Authorization": 'MediaBrowser Token="k1"'})
+            n = 0
+            while (arr := dec.read()) is not None:
+                n += len(arr)
+            dec.seek(0.5)                       # Neuoeffnen/Seek behaelt die Header
+            m = 0
+            while (arr := dec.read()) is not None:
+                m += len(arr)
+            dec.close()
+            return n, m
+        n, m = await asyncio.to_thread(run)
+        assert n > 40000 and 20000 < m < n
+        with pytest.raises(MediaError):
+            await asyncio.to_thread(Decoder, url)
+    finally:
+        await srv.close()
+
+
+def test_reopen_uses_same_options_and_timeout(monkeypatch, tmp_path):
+    """Fund 11: _reopen oeffnet mit denselben Optionen/Timeouts wie der Konstruktor."""
+    import av
+
+    from djqwen.audio import decoder as decmod
+    from djqwen.audio.testing import write_tone
+    path = write_tone(tmp_path / "r.wav", [(1.0, 440, 0.4)])
+    calls = []
+    real = av.open
+
+    def spy(loc, *a, **kw):
+        calls.append(kw)
+        return real(str(path), *a, **{k: v for k, v in kw.items() if k != "options"})
+    monkeypatch.setattr(decmod.av, "open", spy)
+    dec = decmod.Decoder("http://example.invalid/x", headers={"X-Emby-Token": "k"},
+                         open_timeout=3.0, read_timeout=7.0)
+    dec._reopen()
+    dec.close()
+    assert len(calls) == 2
+    assert calls[1].get("timeout") == (3.0, 7.0)
+    assert calls[1].get("options") == calls[0].get("options")
+    assert "X-Emby-Token: k\r\n" in calls[1]["options"]["headers"]

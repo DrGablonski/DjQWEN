@@ -122,3 +122,35 @@ async def harness(tmp_path):
     yield make
     for h in hs:
         await h.close()
+
+
+class EngineRig:
+    """Nur Engine + NullOutput + Tondateien (ohne Controller)."""
+
+    def __init__(self, tmp_path, names=("a", "b"), seconds=3.0, speed=4.0, esettings=None):
+        self.files = {n: write_tone(tmp_path / f"{n}.wav", [(seconds, 300 + 100 * i, 0.4)])
+                      for i, n in enumerate(names)}
+        self.events = []
+        self._lock = threading.Lock()
+        self.engine = Engine(esettings or EngineSettings(crossfade=0.5, prepare_seconds=0.5,
+                                                         normalize=False),
+                             NullOutput(speed=speed), self._sink)
+        self.engine.start()
+
+    def _sink(self, ev):
+        with self._lock:
+            self.events.append(ev)
+
+    def of(self, type_):
+        with self._lock:
+            return [e for e in self.events if e.type == type_]
+
+    def playable(self, name):
+        return Playable(track=make_track(name), location=str(self.files[name]), is_local=True)
+
+
+@pytest.fixture
+def rig_engine(tmp_path):
+    r = EngineRig(tmp_path)
+    yield r
+    r.engine.close()

@@ -39,6 +39,7 @@ class FakeJellyfin:
 
     def __init__(self, media_dir: Path, seconds: float = 4.0) -> None:
         self.requests: list[tuple[str, str, dict]] = []    # (method, path, body)
+        self.stream_queries: list[dict] = []
         self.files: dict[str, Path] = {}
         for tid, meta in JF_TRACKS.items():
             self.files[tid] = write_tone(media_dir / f"jf-{tid}.wav",
@@ -110,6 +111,10 @@ class FakeJellyfin:
             return web.json_response({"Items": [self.item("t1"), self.item("t2")]})
 
         async def stream(r):
+            self.stream_queries.append(dict(r.query))
+            # Wie ein echter Kern es tun soll: Schluessel nur im Header, nie in der URL
+            if "ApiKey" in r.query or JF_KEY not in r.headers.get("Authorization", ""):
+                return web.Response(status=401)
             tid = r.match_info["id"]
             if tid not in self.files:
                 return web.Response(status=404)

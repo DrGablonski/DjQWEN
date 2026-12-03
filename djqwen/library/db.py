@@ -6,7 +6,8 @@ Suchtreffer auch offline UI-Metadaten haben), ``cache_entries``, ``plays``,
 ``playlists``/``playlist_tracks``, ``settings`` und ``queue_state``. Kein
 Multi-User-Schema – DjQwen ist eine persönliche Mac-App (REWRITE §1).
 
-Wandern: ``MIGRATIONS`` ist eine geordnete Liste von SQL-Skripten; die
+Wandern: ``MIGRATIONS`` ist eine geordnete Liste von SQL-Skripten (oder
+Python-Funktionen ``fn(conn)`` fuer Datenbereinigungen); die
 angewendete Nummer steht in ``PRAGMA user_version``. Neue Spalte = neue
 Migration anhängen, nie im Feld herumbasteln.
 
@@ -24,17 +25,79 @@ import logging
 import os
 import sqlite3
 import threading
+import re
 import time
 from contextlib import contextmanager
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from ..model import SourceKind, Track
 
 log = logging.getLogger(__name__)
 
-_SCHEMA_VERSION = 1  # wird beim Hinzufügen von MIGRATION-Einträgen hochgezählt
+_SCHEMA_VERSION = 2  # wird beim Hinzufügen von MIGRATION-Einträgen hochgezählt
 
-MIGRATIONS: tuple[str, ...] = (
+_LEAKY_URL = re.compile(r"(?i)[?&](api_?key|token)=")
+
+
+def _scrub_artwork(obj: Any) -> bool:
+    """Rekursiv: Track-JSONs, deren ``artwork_url`` einen Schluessel traegt, auf den Proxy-Pfad
+    (Jellyfin) umstellen bzw. leeren. True = etwas geaendert."""
+    changed = False
+    if isinstance(obj, dict):
+        url = obj.get("artwork_url")
+        if isinstance(url, str) and _LEAKY_URL.search(url):
+            ref = str(obj.get("ref") or "")
+            obj["artwork_url"] = _proxy_path(ref) if ref.startswith("jellyfin:") else ""
+            changed = True
+        for v in obj.values():
+            changed = _scrub_artwork(v) or changed
+    elif isinstance(obj, list):
+        for v in obj:
+            changed = _scrub_artwork(v) or changed
+    return changed
+
+
+def _proxy_path(ref: str) -> str:
+    from urllib.parse import quote
+    return "/api/v1/artwork/jellyfin:" + quote(ref.split(":", 1)[1], safe="")
+
+
+def _migrate_scrub_jellyfin_keys(conn: sqlite3.Connection) -> None:
+    """2: Jellyfin-ApiKey aus gespeicherten artwork_urls entfernen (Review-Fund 3)."""
+    rows = conn.execute("SELECT ref, artwork_url, payload FROM tracks").fetchall()
+    for row in rows:
+        ref, url, payload = row[0], row[1] or "", row[2] or ""
+        try:
+            data = json.loads(payload)
+        except (json.JSONDecodeError, TypeError):
+            data = None
+        changed = isinstance(data, dict) and _scrub_artwork(data)
+        new_url = url
+        if _LEAKY_URL.search(url):
+            new_url = _proxy_path(ref) if ref.startswith("jellyfin:") else ""
+        if changed or new_url != url:
+            conn.execute("UPDATE tracks SET artwork_url = ?, payload = ? WHERE ref = ?",
+                         (new_url, json.dumps(data, ensure_ascii=False) if changed else payload,
+                          ref))
+    for row in conn.execute("SELECT id, state FROM queue_state").fetchall():
+        try:
+            data = json.loads(row[1])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if _scrub_artwork(data):
+            conn.execute("UPDATE queue_state SET state = ? WHERE id = ?",
+                         (json.dumps(data, ensure_ascii=False), row[0]))
+    for row in conn.execute("SELECT key, value FROM settings").fetchall():
+        try:
+            data = json.loads(row[1])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if _scrub_artwork(data):
+            conn.execute("UPDATE settings SET value = ? WHERE key = ?",
+                         (json.dumps(data, ensure_ascii=False), row[0]))
+
+
+MIGRATIONS: tuple[str | Callable[[sqlite3.Connection], None], ...] = (
     # 1: Grundgerüst – Titel, Cache, Plays, Playlists, Einstellungen, Queue.
     """
     CREATE TABLE IF NOT EXISTS tracks (
@@ -106,6 +169,8 @@ MIGRATIONS: tuple[str, ...] = (
         updated_at REAL NOT NULL
     );
     """,
+    # 2: Jellyfin-Schluessel aus gespeicherten Track-Payloads/Queue entfernen.
+    _migrate_scrub_jellyfin_keys,
 )
 
 
@@ -136,7 +201,10 @@ class Database:
             if num <= version:
                 continue
             log.info("Datenbank-Wanderung %d/%d …", num, len(MIGRATIONS))
-            self._conn.executescript(sql)
+            if callable(sql):
+                sql(self._conn)
+            else:
+                self._conn.executescript(sql)
             self._conn.execute(f"PRAGMA user_version = {num}")
             self._conn.commit()
         if version < len(MIGRATIONS):

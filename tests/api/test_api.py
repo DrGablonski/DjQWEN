@@ -127,6 +127,16 @@ async def test_play_per_query_und_jellyfin_stream(harness):
     await harness.wait_for(lambda: "/Sessions/Playing" in harness.jf.session_paths())
     await harness.json("POST", "/player/stop")
     await harness.wait_for(lambda: "/Sessions/Playing/Stopped" in harness.jf.session_paths())
+    # Der Jellyfin-Schluessel verlaesst den Kern nie (Review-Fund 3)
+    from djqwen.api.testing import JF_KEY
+    assert harness.jf.stream_queries and all("ApiKey" not in q for q in harness.jf.stream_queries)
+    for path in ("/state", "/queue", "/history", "/search?q=Midnight&source=jellyfin",
+                 "/library/albums", "/library/recent"):
+        text = await (await harness.req("GET", path)).text()
+        assert JF_KEY not in text, path
+    assert body["item"]["track"]["artwork_url"].startswith("/api/v1/artwork/jellyfin:")
+    rows = harness.core.db.query("SELECT payload, artwork_url FROM tracks")
+    assert rows and all(JF_KEY not in (r["payload"] + r["artwork_url"]) for r in rows)
 
 
 # --------------------------------------------------------------------------- Queue
@@ -303,3 +313,69 @@ async def test_queue_wird_wiederhergestellt(tmp_path, monkeypatch):
         await h2.wait_for(lambda: (h2.core.snapshot()["track"] or {}).get("title") == "Alpha")
     finally:
         await h2.close()
+
+
+async def test_zahlen_nan_und_unendlich_sind_400(harness):
+    """Fund 12: NaN/Infinity (Python-json akzeptiert sie) duerfen nicht durchrutschen."""
+    hdr = {"Content-Type": "application/json"}
+    for path, body in (("/player/volume", '{"volume": NaN}'),
+                       ("/player/volume", '{"volume": Infinity}'),
+                       ("/player/seek", '{"position": -Infinity}'),
+                       ("/queue/x/move", '{"index": Infinity}')):
+        resp = await harness.req("POST", path, data=body, headers=hdr)
+        assert resp.status == 400, (path, body, resp.status)
+        assert (await resp.json())["code"] == "bad_request"
+    st = await harness.json("GET", "/state")
+    assert st["volume"] == 100
+
+
+async def test_artwork_und_play_ausserhalb_der_wurzeln_verboten(harness, tmp_path):
+    """Fund 10: kein Lesen beliebiger Dateien ueber /artwork/file:... oder /play."""
+    from djqwen.audio.testing import write_tone
+    secret = write_tone(tmp_path / "geheim.wav", [(1.0, 440, 0.4)])
+    r = await harness.req("GET", f"/artwork/{seg('file:' + str(secret))}")
+    assert r.status == 404
+    called = []
+    import djqwen.api.artwork as aw
+    orig = aw.embedded_cover
+    aw.embedded_cover = lambda p: called.append(p) or orig(p)
+    try:
+        await harness.req("GET", f"/artwork/{seg('file:' + str(secret))}?size=7")
+    finally:
+        aw.embedded_cover = orig
+    assert called == []
+    resp = await harness.req("POST", "/play", json={"ref": f"file:{secret}", "when": "now"})
+    assert resp.status in (400, 404)
+    assert harness.core.snapshot()["state"] != "playing"
+
+
+async def test_narrations_kontext_aus_beat_uhrzeit_verlauf(harness):
+    """Fund 8: der Core fuellt den Narrator-Kontext (Stimmung, Uhrzeit, Tage seit zuletzt)."""
+    import time as _time
+
+    from djqwen.model import Track, TrackRef
+    core = harness.core
+    assert core.controller.context_provider is not None
+    nxt = Track(ref=TrackRef.parse("youtube:abc11111111"), title="N")
+    core.history.log(nxt, seconds=100.0)
+    core.db.execute("UPDATE plays SET played_at = ? WHERE ref = ?",
+                    (_time.time() - 20 * 86400, "youtube:abc11111111"))
+    core.beat.song_summary = lambda: {"seconds": 60.0, "bpm": 124.0, "energy": 0.6,
+                                      "drops": 1, "section": "groove"}
+    ctx = await core.controller.context_provider(Track(ref=TrackRef.parse("youtube:p"),
+                                                       title="P"), nxt)
+    assert ctx["hour"] == _time.localtime().tm_hour
+    assert ctx["mood"]["bpm"] == 124.0
+    assert 19.5 < ctx["next_days_since"] < 20.5
+    ctx = await core.controller.context_provider(None, Track(ref=TrackRef.parse("youtube:q"),
+                                                             title="Q"))
+    assert "mood" not in ctx and "next_days_since" not in ctx
+
+
+async def test_core_stop_bricht_downloads_ab(make_harness):
+    """Fund 9: Core.stop bricht laufende YouTube-Downloads ab."""
+    h = await make_harness(llm=False, jellyfin=False)
+    yt = h.core.youtube
+    assert yt is not None and not yt._shutdown.is_set()
+    await h.core.stop()
+    assert yt._shutdown.is_set()
