@@ -194,7 +194,8 @@ class Core:
             output = NullOutput(speed=1.0) if self.no_audio else self._sound_output()
         self.engine = Engine(cfg.engine_settings(), output, self._engine_sink, tap=self.beat)
         narrator = self.moderator if cfg.moderation_enabled else None
-        self.controller = PlayerController(self.engine, self.resolver, narrator, self.radio,
+        provider = RadioWithFallback(self.radio, history_view, self.jellyfin_library)
+        self.controller = PlayerController(self.engine, self.resolver, narrator, provider,
                                            self._controller_sink, cfg.controller_settings())
         await self.controller.start()
         await asyncio.to_thread(self.engine.start)
@@ -874,6 +875,38 @@ class Core:
         if self.cache is not None:
             self.cache.settings.max_bytes = max(0, cfg.cache_limit_bytes)
         self._update_static_health()
+
+
+class RadioWithFallback:
+    """``NextTrackProvider`` um ``RadioProvider``: beim Kaltstart (keine Session-Historie,
+    nichts laeuft) dient der gespeicherte Verlauf als Saat; findet das Radio gar nichts,
+    kommen Zufallstitel aus Jellyfin – der DJ-Modus fuellt so auch eine leere Queue."""
+
+    def __init__(self, radio: RadioProvider, history_view: HistoryViewAdapter,
+                 library: JellyfinLibrary | None) -> None:
+        self.radio = radio
+        self.history_view = history_view
+        self.library = library
+
+    async def next_tracks(self, history: list[Track], current: Track | None,
+                          n: int = 3) -> list[Track]:
+        if not history and current is None:
+            try:
+                history = await asyncio.to_thread(self.history_view.recent, 30)
+            except Exception:  # noqa: BLE001
+                log.exception("Verlauf fuer DJ-Saat nicht lesbar")
+        tracks = await self.radio.next_tracks(history, current, n)
+        if tracks or self.library is None:
+            return tracks
+        avoid = {str(t.ref) for t in history[:30]}
+        if current is not None:
+            avoid.add(str(current.ref))
+        try:
+            pool = await self.library.random(max(n * 3, 10))
+        except MediaError as exc:
+            log.info("Jellyfin-Zufallstitel nicht ladbar: %s", exc)
+            return []
+        return [t for t in pool if str(t.ref) not in avoid][:n]
 
 
 class CoreCommands:
