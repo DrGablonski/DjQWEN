@@ -127,6 +127,16 @@ async def test_play_per_query_und_jellyfin_stream(harness):
     await harness.wait_for(lambda: "/Sessions/Playing" in harness.jf.session_paths())
     await harness.json("POST", "/player/stop")
     await harness.wait_for(lambda: "/Sessions/Playing/Stopped" in harness.jf.session_paths())
+    # Der Jellyfin-Schluessel verlaesst den Kern nie (Review-Fund 3)
+    from djqwen.api.testing import JF_KEY
+    assert harness.jf.stream_queries and all("ApiKey" not in q for q in harness.jf.stream_queries)
+    for path in ("/state", "/queue", "/history", "/search?q=Midnight&source=jellyfin",
+                 "/library/albums", "/library/recent"):
+        text = await (await harness.req("GET", path)).text()
+        assert JF_KEY not in text, path
+    assert body["item"]["track"]["artwork_url"].startswith("/api/v1/artwork/jellyfin:")
+    rows = harness.core.db.query("SELECT payload, artwork_url FROM tracks")
+    assert rows and all(JF_KEY not in (r["payload"] + r["artwork_url"]) for r in rows)
 
 
 # --------------------------------------------------------------------------- Queue

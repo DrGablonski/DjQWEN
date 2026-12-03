@@ -211,10 +211,12 @@ async def test_track_mapping(client):
     assert (t.title, t.artist, t.album) == ("Song A", "Artist Y", "Album X")
     assert t.duration == pytest.approx(180.0)
     assert t.year == 2001 and t.genres == ("Rock",)
-    # ReplayGain: -23 - (-9) = -14 LUFS
-    assert t.loudness_lufs == pytest.approx(-14.0)
+    # Jellyfin: NormalizationGain = -18 - LUFS (Referenz -18 LUFS wie ReplayGain 2.0)
+    assert t.loudness_lufs == pytest.approx(-9.0)
     assert t.extra["album_id"] == "a1" and t.extra["container"] == "flac"
-    assert "ApiKey=k" in t.artwork_url and "/Items/a1/Images/Primary" in t.artwork_url
+    # Kein API-Key nach aussen: relativer Pfad auf den eigenen Artwork-Proxy
+    assert t.artwork_url == "/api/v1/artwork/jellyfin:t1"
+    assert "ApiKey" not in json.dumps(t.to_json()) and "k" not in t.artwork_url.split(":")[-1]
 
 
 async def test_library_scoping_passthrough(srv, client):
@@ -262,6 +264,9 @@ async def test_materialize_direct(srv, client):
     assert p.is_local is False
     assert "/Audio/t1/stream" in p.location
     assert "Static=true" in p.location and "AudioCodec" not in p.location
+    # Schluessel im Header statt in der URL (landet sonst in PyAV-Fehlern/Logs/Events)
+    assert "ApiKey" not in p.location and "api_key" not in p.location.lower()
+    assert p.headers and any('Token="k"' in v or v == "k" for v in p.headers.values())
     assert p.track.title == "Song A"  # angereicherte Metadaten
 
 
@@ -327,7 +332,7 @@ async def test_browse_artists_albums_playlists_are_dicts(srv, client):
     assert albums[0]["artist"] == "Artist Y"
     assert albums[0]["year"] == 2001
     assert albums[0]["track_count"] == 12
-    assert "/Images/Primary" in albums[0]["artwork_url"]
+    assert albums[0]["artwork_url"] == "/api/v1/artwork/jellyfin:a1"
     assert playlists[0] == {"id": "p1", "name": "Mix", "track_count": 2}
     assert all(isinstance(x, dict) for x in artists + albums + playlists)
     assert json.dumps(albums)  # JSON-foehig
@@ -403,3 +408,9 @@ async def test_play_reporting_disabled_sends_nothing(srv, client):
         await lib.report_start("t1")
         await lib.report_stop("t1")
     assert not [r for r in srv.requests if r[0].startswith("/Sessions")]
+
+
+def test_gain_to_lufs_uses_minus_18_reference():
+    from djqwen.sources.jellyfin import _gain_to_lufs
+    assert _gain_to_lufs(4.0) == pytest.approx(-22.0)
+    assert _gain_to_lufs(-6.5) == pytest.approx(-11.5)

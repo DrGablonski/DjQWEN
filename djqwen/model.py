@@ -109,6 +109,9 @@ class Playable:
     # Erkannte Stille am Anfang/Ende (Sekunden) – optional, die Engine misst sonst selbst.
     lead_silence: float | None = None
     tail_silence: float | None = None
+    # HTTP-Koepfe fuer ``location`` (z.B. Jellyfin-Auth) – Schluessel nie in die URL legen,
+    # sie landet sonst in Fehlermeldungen/Logs.
+    headers: dict[str, str] | None = None
 
 
 # --------------------------------------------------------------------------- Queue

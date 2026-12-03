@@ -16,6 +16,7 @@ from collections import deque
 from typing import Callable
 
 from djqwen.model import Event
+from djqwen.redact import redact
 
 log = logging.getLogger(__name__)
 
@@ -114,6 +115,9 @@ class EventBus:
         return len(self._subs)
 
     def publish(self, ev: Event) -> None:
+        if ev.type in ("error", "download") and isinstance(ev.data.get("message"), str):
+            # Fehlermeldungen enthalten gern URLs mit Schluesseln (PyAV/aiohttp)
+            ev = Event(ev.type, {**ev.data, "message": redact(ev.data["message"])}, ev.ts)
         for fn in list(self._listeners):
             try:
                 fn(ev)

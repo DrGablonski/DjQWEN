@@ -439,3 +439,41 @@ def test_cancel_voice_stops_announcement_and_releases_duck(rig, tones):
     assert [e.data["text"] for e in r.of("engine.voice_finished")] == ["lang"]
     r.wait(lambda: r.engine._duck.value > 0.99, timeout=2.0)
     r.engine.cancel_voice()          # ohne Ansage: harmlos
+
+
+def test_seek_watchdog_ends_hanging_deck(rig, tones):
+    """Fund 11: haengt das Neuoeffnen/Spulen (toter Server), bleibt das Deck nicht ewig stumm
+    im Zustand "seeking" – nach ``seek_timeout`` endet es mit Fehler."""
+    a = tones("a", [(6.0, 440, 0.5)])
+    r = rig(settings=settings(seek_timeout=0.3), speed=2.0)
+    r.engine.load(make_playable(a))
+    deck = r.engine._main
+    release = threading.Event()
+    deck._dec.seek = lambda s: release.wait(5)
+    r.engine.seek(2.0)
+    try:
+        r.wait(lambda: any(e.data.get("reason") == "error"
+                           for e in r.of("engine.track_finished")), timeout=3.0)
+        assert any(e.data.get("where") == "decoder" for e in r.of("engine.error"))
+        assert r.engine._seeking is None and r.engine._main is None
+    finally:
+        release.set()
+
+
+def test_seek_watchdog_switches_to_queued_successor(rig, tones):
+    a = tones("a", [(6.0, 440, 0.5)])
+    b = tones("b", [(2.0, 660, 0.5)])
+    r = rig(settings=settings(seek_timeout=0.3), speed=2.0)
+    r.engine.load(make_playable(a))
+    r.engine.queue_next(make_playable(b))
+    release = threading.Event()
+    r.engine._main._dec.seek = lambda s: release.wait(5)
+    r.engine.seek(2.0)
+    try:
+        r.wait(lambda: len(r.of("engine.track_started")) == 2, timeout=3.0)
+        fin = r.of("engine.track_finished")
+        r.wait(lambda: any(e.data.get("reason") == "error" for e in r.of("engine.track_finished")),
+               timeout=2.0)
+        assert fin is not None
+    finally:
+        release.set()

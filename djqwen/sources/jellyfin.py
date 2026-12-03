@@ -15,9 +15,12 @@ Auth-Entscheidung (Referenz: legacy/djqwen/jellyfin.py, developer.jellyfin.org):
     seit 10.8 und ist ab Jellyfin 12 die einzige garantiert akzeptierte Form.
   * Zusätzlich senden wir ``X-Emby-Token``: 10.x-Server mit Legacy-Option
     nehmen ihn, 12+ ignoriert ihn schlicht – nie ein Konflikt.
-  * Stream-/Bild-URLs müssen ohne Kopf auskommen (der Player öffnet nur die
-    URL), deshalb dort der Query-Parameter ``ApiKey`` (CamelCase! – das
-    kleine ``api_key`` der Doku ist ab 12.0 401).
+  * Der Schlüssel verlässt den Kern NIE: Streams öffnet PyAV mit denselben
+    Auth-Köpfen (``Playable.headers`` -> FFmpeg-Option ``headers``), die URL
+    bleibt schlüsselfrei (sie landet in Fehlermeldungen/Logs). Bilder holt der
+    eigene Proxy (``/api/v1/artwork/jellyfin:<id>``) per Kopf; ``artwork_url``
+    ist deshalb dieser relative Proxy-Pfad (gegen die API-Basis auflösen,
+    mit Token).
 """
 
 from __future__ import annotations
@@ -50,9 +53,14 @@ DIRECT_PLAY_CONTAINERS = frozenset({
     "flac",
 })
 
-# ReplayGain-Referenz (EBU R128): gain = referenz - gemessen, also
-# gemessen = referenz - gain. Plausibler LUFS-Bereich für Musik.
-RG_REFERENCE_LUFS = -23.0
+# Referenz von Jellyfins NormalizationGain (DtoService: ``-18f - item.LUFS``,
+# „-18 LUFS reference, same as ReplayGain 2.0“): gain = referenz - gemessen,
+# also gemessen = referenz - gain. Plausibler LUFS-Bereich für Musik.
+RG_REFERENCE_LUFS = -18.0
+
+# Eigener Artwork-Proxy (djqwen/api/artwork.py) – relativ zur API-Basis.
+ARTWORK_PROXY_PATH = "/api/v1/artwork/"
+
 _LUFS_PLAUSIBLE = (-60.0, -1.0)
 
 
@@ -164,23 +172,22 @@ def _to_track(item: Any, settings: JellyfinSettings | None = None) -> Track | No
 
 
 def _artwork_url(item: dict, settings: JellyfinSettings | None) -> str:
-    """Bild-URL (Primary) mit ApiKey im Query, damit die UI keinen Header
-    setzen muss (REWRITE §4 /artwork-proxy)."""
+    """Relativer Pfad auf den eigenen Artwork-Proxy (``/api/v1/artwork/jellyfin:<id>``,
+    REWRITE §4/§5a). Der Proxy holt das Bild mit Auth-Kopf (eigenes Bild, sonst das
+    des Albums) – so steht der Jellyfin-Schlüssel in keinem Track-JSON, keiner DB-Zeile
+    und keinem Event."""
     if not (settings and settings.configured):
         return ""
     if not (item.get("PrimaryImageTag") or item.get("AlbumId")):
         return ""
-    item_id = str(item.get("AlbumId") or item.get("Id") or "")
+    item_id = str(item.get("Id") or "")
     if not item_id:
         return ""
-    params: dict[str, str] = {"ApiKey": settings.api_key}
-    if settings.artwork_max_width > 0:
-        params["maxWidth"] = str(settings.artwork_max_width)
-    tag = item.get("PrimaryImageTag")
-    if tag and not item.get("AlbumId"):
-        params["tag"] = str(tag)
-    return (f"{settings.url.rstrip('/')}/Items/{quote(item_id, safe='')}"
-            f"/Images/Primary?" + urlencode(params))
+    return jellyfin_artwork_path(item_id)
+
+
+def jellyfin_artwork_path(item_id: str) -> str:
+    return ARTWORK_PROXY_PATH + "jellyfin:" + quote(str(item_id), safe="")
 
 
 def _browse_dict(item: Any, settings: JellyfinSettings | None = None) -> dict | None:
@@ -422,10 +429,9 @@ class JellyfinClient:
         Direct (``Static=true``): Originaldatei, Player erhält sie per
         Range-Request wie eine Datei. Transkodiert: MP3 mit festem
         Bitrate-Deckel (AudioCodec/Container/BitRate steuern den Fallback).
-        Der Schlüssel steckt als ``ApiKey``-Query-Parameter, damit der Player
-        keine Header setzen muss (siehe Modul-Kopf).
+        Ohne Schlüssel: die Engine sendet ``stream_headers()`` (siehe Modul-Kopf).
         """
-        params: dict[str, str] = {"ApiKey": self.settings.api_key}
+        params: dict[str, str] = {}
         if transcode:
             params.update({"Container": self.settings.transcode_container,
                            "AudioCodec": self.settings.transcode_container,
@@ -434,6 +440,10 @@ class JellyfinClient:
             params["Static"] = "true"
         return (f"{self.base_url}/Audio/{quote(str(track_id), safe='')}/stream?"
                 + urlencode(params))
+
+    def stream_headers(self) -> dict[str, str]:
+        """Auth-Köpfe für das Öffnen der Stream-URL durch PyAV/FFmpeg."""
+        return self._headers()
 
     def wants_transcode(self, item: dict | None) -> bool:
         """Codec-Check (PLAN B3): Direct Play nur bei Mac-tauglichen Containern."""
@@ -500,7 +510,7 @@ class JellyfinSource:
         transcode = self.client.wants_transcode(item)
         return Playable(track=track,
                         location=self.client.stream_url(track.ref.id, transcode),
-                        is_local=False)
+                        is_local=False, headers=self.client.stream_headers())
 
     async def similar(self, track: Track, limit: int = 20) -> list[Track]:
         """„Radio wie dieser Titel“ (B6) über den InstantMix-Endpunkt; fällt

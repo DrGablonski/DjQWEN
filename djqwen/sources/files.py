@@ -184,14 +184,32 @@ def _first_tag(tags, *keys: str) -> str:
     return ""
 
 
+#: ReplayGain 2.0 normalisiert auf -18 LUFS; R128_TRACK_GAIN (Opus, RFC 7845) auf -23 LUFS.
+RG2_REFERENCE_LUFS = -18.0
+R128_REFERENCE_LUFS = -23.0
+
+
 def _read_replaygain(tags) -> float | None:
-    """ReplayGain-Track-Peak-Lautheit -> LUFS (Jellyfin-Konvention)."""
-    raw = _first_tag(tags, "replaygain_track_gain", "REPLAYGAIN_TRACK_GAIN")
-    if not raw:
+    """Track-Gain-Tag -> gemessene Lautheit (LUFS): ``gemessen = referenz - gain``.
+
+    ``REPLAYGAIN_TRACK_GAIN`` ("-6.5 dB", Referenz -18 LUFS; bei ID3 als
+    ``TXXX:REPLAYGAIN_TRACK_GAIN``) und ``R128_TRACK_GAIN`` (Opus: Q7.8-Festkomma,
+    Wert/256 dB, Referenz -23 LUFS)."""
+    lufs: float | None = None
+    raw = _first_tag(tags, "replaygain_track_gain", "REPLAYGAIN_TRACK_GAIN",
+                     "TXXX:REPLAYGAIN_TRACK_GAIN", "TXXX:replaygain_track_gain")
+    if raw:
+        try:
+            lufs = RG2_REFERENCE_LUFS - float(raw.strip().split()[0])
+        except (ValueError, IndexError):
+            lufs = None
+    else:
+        raw = _first_tag(tags, "R128_TRACK_GAIN", "r128_track_gain")
+        if raw:
+            try:
+                lufs = R128_REFERENCE_LUFS - int(raw.strip()) / 256.0
+            except ValueError:
+                lufs = None
+    if lufs is None:
         return None
-    try:
-        gain = float(raw.strip().split()[0])
-    except (ValueError, IndexError):
-        return None
-    lufs = -23.0 - gain
     return lufs if -60.0 < lufs < -1.0 else None

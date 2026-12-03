@@ -158,6 +158,16 @@ Plan offen liess bzw. wo die Umsetzung abweicht:
   (`app.RadioWithFallback`).
 - **Artwork:** `/artwork/{ref}` liefert immer JPEG (`?size=` = laengste Kante), Cache unter
   `<cache_dir>/artwork`. Fehlt ein Cover: 404 `no_artwork`.
+- **`artwork_url` kann relativ sein (Review-Fix):** Jellyfin-Titel/-Browse-Zeilen tragen
+  `artwork_url = "/api/v1/artwork/jellyfin:<id>"` statt einer Jellyfin-URL mit `ApiKey`.
+  Clients loesen relative `artwork_url` **gegen die API-Basis** (Schema/Host/Port des Kerns) auf
+  und senden das Token wie bei jedem API-Aufruf (`Authorization: Bearer`). Absolute
+  `http(s)`-URLs (YouTube-Thumbnails) bleiben unveraendert. Bestehende Datenbanken werden per
+  Wanderung 2 bereinigt (Track-Payloads, gespeicherte Queue).
+- **Kein Jellyfin-Schluessel nach aussen:** Streams oeffnet PyAV mit Auth-Koepfen
+  (`Playable.headers` -> FFmpeg-Option `headers`), die Stream-URL enthaelt keinen Schluessel.
+  Zusaetzlich schwaerzt `djqwen.redact` `api_key=`/`ApiKey=`/`token=`/`X-Emby-Token:`/`Token="…"`
+  in allen Logzeilen (Formatter) und in `error`/`download`-Ereignissen (EventBus).
 - **Logs:** stderr + `<log_dir>/djqwen-core.log` (rotierend); `core.log` gehoert der App.
 - **CLI:** `djqwen serve` verweigert ohne `DJQWEN_TOKEN` den Start (Exit 2), ausser `--insecure`.
   Der CLI-Einstieg setzt `OPENBLAS_NUM_THREADS=1` (sonst Spin-Wait-CPU-Last auf Mehrkernrechnern).

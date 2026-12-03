@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Coroutine
 
 from djqwen.audio.engine import Engine
+from djqwen.redact import redact
 from djqwen.model import (Event, EventSink, Materializer, Narrator, NextTrackProvider, PlayState,
                           Playable, QueueItem, RepeatMode, Track, VoiceClip)
 
@@ -705,7 +706,7 @@ class PlayerController:
     def _dispatch(self, ev: Event) -> None:
         t, d = ev.type, ev.data
         if t == "engine.error":
-            self._emit("error", message=str(d.get("message", "Audiofehler")),
+            self._emit("error", message=redact(d.get("message", "Audiofehler")),
                        where=str(d.get("where") or "audio"))
             if d.get("where") == "audio":
                 self._emit_state()
@@ -821,7 +822,7 @@ class PlayerController:
             await self._play_from_stopped()
 
     def _report_error(self, item: QueueItem, exc: BaseException) -> None:
-        msg = f"{item.track.title or item.track.ref}: {exc}"
+        msg = redact(f"{item.track.title or item.track.ref}: {exc}")
         log.warning("Titel nicht spielbar – uebersprungen: %s", msg)
         self._emit("error", message=msg, where="playback")
 

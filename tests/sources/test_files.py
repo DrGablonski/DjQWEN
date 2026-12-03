@@ -99,3 +99,16 @@ def test_split_konstruktion(music):
     assert (t.artist, t.title) == ("Daft Punk", "Get Lucky")
     t2 = src._track_for(str(music / "Noten.txt"))
     assert t2.artist == "" and t2.title == "Noten"
+
+
+def test_replaygain_references():
+    """ReplayGain 2 (REPLAYGAIN_TRACK_GAIN) bezieht sich auf -18 LUFS, R128_TRACK_GAIN (Opus,
+    Q7.8-Festkomma) auf -23 LUFS."""
+    from djqwen.sources.files import _read_replaygain
+    assert _read_replaygain({"replaygain_track_gain": ["-6.00 dB"]}) == pytest.approx(-12.0)
+    assert _read_replaygain({"REPLAYGAIN_TRACK_GAIN": "+2.5 dB"}) == pytest.approx(-20.5)
+    assert _read_replaygain({"TXXX:REPLAYGAIN_TRACK_GAIN": ["-3 dB"]}) == pytest.approx(-15.0)
+    # R128: -2304/256 = -9 dB -> -23 + 9 = -14 LUFS
+    assert _read_replaygain({"R128_TRACK_GAIN": ["-2304"]}) == pytest.approx(-14.0)
+    assert _read_replaygain({}) is None
+    assert _read_replaygain({"replaygain_track_gain": ["kaputt"]}) is None

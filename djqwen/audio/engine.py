@@ -61,6 +61,7 @@ class EngineSettings:
     tail_detect: bool = True            # Endstille erkennen (Crossfade beginnt frueher)
     cut_fade: float = 0.25              # Ausblenden bei load() ueber laufendem Titel (Skip)
     seek_fade: float = 0.04
+    seek_timeout: float = 30.0          # Seek/Neuoeffnen haengt laenger -> Deck endet mit Fehler
     min_ramp: float = 0.005             # Mindestrampe gegen Knackser
     duck_attack: float = 0.35
     duck_release: float = 0.9
@@ -437,6 +438,7 @@ class Engine:
         self._frozen = False
         self._seek_target: float | None = None
         self._seeking: Deck | None = None
+        self._seek_since = 0.0
         self._duck = Ramp(1.0)
         self._voices: deque[tuple[VoiceClip, float]] = deque()
         self._voice: VoiceClip | None = None
@@ -553,7 +555,7 @@ class Engine:
 
     def _make_deck(self, playable: Playable, start_at: float, trim: bool) -> Deck:
         s = self.settings
-        dec = Decoder(playable.location)
+        dec = Decoder(playable.location, headers=playable.headers)
         try:
             start_frame = 0
             trim_lead = trim and s.trim_lead
@@ -911,6 +913,7 @@ class Engine:
                 main.request_seek(self._seek_target)
                 self._seek_target = None
                 self._seeking = main
+                self._seek_since = time.monotonic()
             elif self._music.target != 0.0:
                 self._music.go(0.0, int(s.seek_fade * SR), "lin")
             return
@@ -927,6 +930,23 @@ class Engine:
             elif main.ready():
                 self._seeking = None
                 self._music.go(1.0, int(s.seek_fade * SR), "lin")
+            elif time.monotonic() - self._seek_since > s.seek_timeout:
+                # Watchdog: Decoder haengt beim Spulen/Neuoeffnen (Server weg) -> nicht ewig
+                # stumm bleiben, sondern das Deck mit Fehler beenden (Controller springt weiter).
+                log.warning("Deck %s: Seek haengt > %.0f s – beendet", main.id, s.seek_timeout)
+                self._seeking = None
+                self._emit("engine.error", deck=main.id,
+                           message="Medium antwortet nicht (Spulen abgebrochen)", where="decoder")
+                main.finish_reason = "error"
+                self._music.set(1.0)
+                if self._next is not None:
+                    self._start_crossfade(0)        # wie bei Dekodierfehler: Nachfolger sofort
+                else:
+                    self._main = None
+                    self._finish(main)
+                    with self._lock:
+                        if not self._cmds and self._main is None:
+                            self._state = PlayState.STOPPED
             return
         if self._music.target != 1.0:
             self._music.go(1.0, int(max(self._resume_fade, s.min_ramp) * SR), "lin")
