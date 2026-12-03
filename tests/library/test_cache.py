@@ -161,3 +161,20 @@ def test_search_und_track_for_ref(cache):
     t2 = cache.track_for_ref("jellyfin:9")
     assert t2 is not None and t2.ref.source is SourceKind.JELLYFIN
     assert cache.track_for_ref("youtube:unbekannt") is None
+
+
+async def test_cache_hit_beim_abspielen_aktualisiert_lru(cache, tmp_path):
+    """Fund 6: ein aus dem Cache gespielter Titel darf beim Aufraeumen nicht zuerst fliegen
+    (LRU = zuletzt benutzt, nicht Download-Reihenfolge)."""
+    from djqwen.model import Track, TrackRef
+    from djqwen.sources.youtube import YouTubeSource
+    put(cache, "youtube:alt11111111", size=100, where=str(tmp_path))
+    time.sleep(0.01)
+    put(cache, "youtube:neu22222222", size=100, where=str(tmp_path))
+    time.sleep(0.01)
+    src = YouTubeSource(cache=cache)
+    p = await src.materialize(Track(ref=TrackRef(SourceKind.YOUTUBE, "alt11111111"), title="x"))
+    assert p.is_local
+    deleted = cache.prune(target_bytes=150)
+    assert len(deleted) == 1 and "neu22222222" in deleted[0]
+    assert cache.get("youtube:alt11111111") is not None

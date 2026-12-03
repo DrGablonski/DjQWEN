@@ -28,7 +28,11 @@ DEFAULT_EXTENSIONS = (".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga",
 @dataclass(slots=True)
 class FileSourceSettings:
     """Wurzeln und Filter mit Defaults; die Liste kommt von WP5 (Env/Config)."""
-    roots: tuple[str, ...] = ()         # durchsuchte Verzeichnisse
+    roots: tuple[str, ...] = ()         # durchsuchte und freigegebene Verzeichnisse
+    # Zusaetzlich lesbare Ordner (nicht durchsucht), z.B. das Cache-Verzeichnis. Dateien
+    # ausserhalb von roots + extra_allowed liefert die Quelle nie (kein Lesen beliebiger Pfade
+    # ueber /play oder /artwork).
+    extra_allowed: tuple[str, ...] = ()
     extensions: tuple[str, ...] = DEFAULT_EXTENSIONS
     max_depth: int = 6                  # Abbruch nach dieser Verzeichnistiefe
     max_files: int = 20000              # Schutz gegen zu große Bäume
@@ -45,6 +49,10 @@ class FileSource:
 
     async def available(self) -> bool:
         return any(os.path.isdir(r) for r in self.settings.roots)
+
+    def allowed(self, path: str) -> bool:
+        """Liegt ``path`` (nach Aufloesen von Symlinks/``..``) unter einer freigegebenen Wurzel?"""
+        return path_within(path, (*self.settings.roots, *self.settings.extra_allowed))
 
     # -------------------------------------------------------------- Suche
     def _walk(self) -> Iterable[str]:
@@ -97,7 +105,7 @@ class FileSource:
         if ref.source is not SourceKind.FILE:
             return None
         path = _decode_path(ref.id)
-        if not path or not os.path.isfile(path):
+        if not path or not self.allowed(path) or not os.path.isfile(path):
             return None
         return await asyncio.to_thread(self._track_for, path)
 
@@ -148,12 +156,34 @@ class FileSource:
         if track.ref.source is not SourceKind.FILE:
             raise MediaError(f"Kein lokaler Titel: {track.ref}")
         path = str(track.extra.get("path") or _decode_path(track.ref.id))
-        if not path or not os.path.isfile(path):
+        if not path or not self.allowed(path):
+            raise MediaError("Datei liegt nicht in einem freigegebenen Ordner (file_roots).")
+        if not os.path.isfile(path):
             raise MediaError(f"Datei nicht gefunden: {path}")
-        return Playable(track=track, location=path, is_local=True)
+        return Playable(track=track, location=os.path.realpath(path), is_local=True)
 
 
 # ------------------------------------------------------------------ Helfer
+def path_within(path: str, roots: Iterable[str]) -> bool:
+    """True, wenn ``path`` real (Symlinks/``..`` aufgeloest) unter einer der ``roots`` liegt."""
+    if not path:
+        return False
+    try:
+        real = os.path.realpath(os.path.expanduser(path))
+    except (OSError, ValueError):
+        return False
+    for root in roots:
+        if not root:
+            continue
+        try:
+            base = os.path.realpath(os.path.expanduser(root))
+            if os.path.commonpath([real, base]) == base:
+                return True
+        except (OSError, ValueError):     # verschiedene Laufwerke o.ae.
+            continue
+    return False
+
+
 def _query_words(query: str) -> list[str]:
     return [w for w in (query or "").lower().replace(",", " ").split() if w]
 

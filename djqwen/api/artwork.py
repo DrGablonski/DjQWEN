@@ -78,7 +78,9 @@ class ArtworkStore:
             return await self._youtube(ref, tref.id)
         if tref.source is SourceKind.FILE:
             path = tref.id
-            if os.path.isfile(path):
+            files = self.core.files
+            # nur Dateien unter den freigegebenen Wurzeln (kein Lesen beliebiger Pfade)
+            if files is not None and files.allowed(path) and os.path.isfile(path):
                 return await asyncio.to_thread(embedded_cover, path)
         return None
 

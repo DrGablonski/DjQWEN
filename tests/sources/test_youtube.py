@@ -182,6 +182,7 @@ async def test_materialize_cache_hit_ohne_download(fake_yt_dlp, tmp_path):
     assert p.is_local and p.location == "/cache/song.m4a"
     assert FakeYoutubeDL.instances == []  # kein yt-dlp am Start
     assert cache.added == []
+    assert cache.touched == [ref]          # Cache-Treffer zaehlt fuer die LRU-Reihenfolge
 
 
 async def test_materialize_laed_und_gibts_an_cache(fake_yt_dlp, tmp_path):

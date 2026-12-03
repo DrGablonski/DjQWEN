@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from typing import Any
 
 from aiohttp import web
@@ -54,6 +55,8 @@ def _num(body: dict, key: str) -> float:
     val = body.get(key)
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise CoreError(f"{key} (Zahl) fehlt", "bad_request")
+    if not math.isfinite(val):           # json.loads akzeptiert NaN/Infinity
+        raise CoreError(f"{key} muss eine endliche Zahl sein", "bad_request")
     return float(val)
 
 

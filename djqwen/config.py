@@ -282,7 +282,8 @@ class Config:
 
     def file_settings(self):
         from djqwen.sources.files import FileSourceSettings
-        return FileSourceSettings(roots=tuple(os.path.expanduser(r) for r in self.file_roots))
+        return FileSourceSettings(roots=tuple(os.path.expanduser(r) for r in self.file_roots),
+                                  extra_allowed=(self.audio_cache_dir,))
 
     def resolver_settings(self):
         from djqwen.sources.resolver import ResolverSettings

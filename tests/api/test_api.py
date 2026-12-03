@@ -313,3 +313,37 @@ async def test_queue_wird_wiederhergestellt(tmp_path, monkeypatch):
         await h2.wait_for(lambda: (h2.core.snapshot()["track"] or {}).get("title") == "Alpha")
     finally:
         await h2.close()
+
+
+async def test_zahlen_nan_und_unendlich_sind_400(harness):
+    """Fund 12: NaN/Infinity (Python-json akzeptiert sie) duerfen nicht durchrutschen."""
+    hdr = {"Content-Type": "application/json"}
+    for path, body in (("/player/volume", '{"volume": NaN}'),
+                       ("/player/volume", '{"volume": Infinity}'),
+                       ("/player/seek", '{"position": -Infinity}'),
+                       ("/queue/x/move", '{"index": Infinity}')):
+        resp = await harness.req("POST", path, data=body, headers=hdr)
+        assert resp.status == 400, (path, body, resp.status)
+        assert (await resp.json())["code"] == "bad_request"
+    st = await harness.json("GET", "/state")
+    assert st["volume"] == 100
+
+
+async def test_artwork_und_play_ausserhalb_der_wurzeln_verboten(harness, tmp_path):
+    """Fund 10: kein Lesen beliebiger Dateien ueber /artwork/file:... oder /play."""
+    from djqwen.audio.testing import write_tone
+    secret = write_tone(tmp_path / "geheim.wav", [(1.0, 440, 0.4)])
+    r = await harness.req("GET", f"/artwork/{seg('file:' + str(secret))}")
+    assert r.status == 404
+    called = []
+    import djqwen.api.artwork as aw
+    orig = aw.embedded_cover
+    aw.embedded_cover = lambda p: called.append(p) or orig(p)
+    try:
+        await harness.req("GET", f"/artwork/{seg('file:' + str(secret))}?size=7")
+    finally:
+        aw.embedded_cover = orig
+    assert called == []
+    resp = await harness.req("POST", "/play", json={"ref": f"file:{secret}", "when": "now"})
+    assert resp.status in (400, 404)
+    assert harness.core.snapshot()["state"] != "playing"

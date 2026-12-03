@@ -153,15 +153,32 @@ async def test_resolve_direkt_nicht_aufloesbar_und_fremd_url():
         await r.resolve("https://example.com/x")
 
 
-async def test_resolve_dateipfad_ohne_file_quelle(tmp_path):
-    song = tmp_path / "Song Title.mp3"
+async def test_resolve_dateipfad_nur_in_freigegebenen_wurzeln(tmp_path):
+    """Fund 10: Pfade/``file:``-Verweise nur unter den Wurzeln der Dateiquelle; ohne
+    Dateiquelle gar nicht (abspielen koennte sie ohnehin niemand)."""
+    from djqwen.sources.files import FileSource, FileSourceSettings
+    root = tmp_path / "musik"
+    root.mkdir()
+    song = root / "Song Title.mp3"
     song.write_bytes(b"ID3")
-    r = Resolver()
+    other = tmp_path / "privat.mp3"
+    other.write_bytes(b"ID3")
+    r = Resolver(files=FileSource(FileSourceSettings(roots=(str(root),))))
     t = await r.resolve(str(song))
     assert t is not None and t.ref.source is SourceKind.FILE
     assert t.ref.id == str(song)
+    assert (await r.resolve(f"file:{song}")).ref.id == str(song)
+    with pytest.raises(MediaError):
+        await r.resolve(str(other))
+    with pytest.raises(MediaError):
+        await r.resolve(f"file:{other}")
     with pytest.raises(MediaError, match="Nichts gefunden"):
-        await r.resolve(str(tmp_path / "fehlt.mp3"))
+        await r.resolve(str(root / "fehlt.mp3"))
+    bare = Resolver()
+    with pytest.raises(MediaError):
+        await bare.resolve(str(song))
+    with pytest.raises(MediaError):
+        await bare.resolve(f"file:{song}")
 
 
 # ------------------------------------------------------------ search_all

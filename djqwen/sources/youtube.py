@@ -261,6 +261,10 @@ class YouTubeSource:
         if self.cache is not None:
             hit = await asyncio.to_thread(self.cache.lookup, ref)
             if hit:
+                try:      # LRU: zuletzt benutzt, nicht nur zuletzt geladen
+                    await asyncio.to_thread(self.cache.touch, ref)
+                except Exception:  # noqa: BLE001 – Statistik, nie ein Abspielhindernis
+                    log.debug("Cache-touch %s fehlgeschlagen", ref, exc_info=True)
                 return Playable(track=track, location=hit, is_local=True)
         dest_dir = self.settings.tmp_dir or tempfile.mkdtemp(prefix="djqwen-yt-")
         own_dir = not self.settings.tmp_dir
