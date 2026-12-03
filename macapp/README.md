@@ -114,7 +114,7 @@ tolerant, aber der Kern sollte sie erfüllen:
 
 ## Ungetestet – zuerst am Mac prüfen
 
-Geschrieben auf Linux ohne Xcode; **nie kompiliert gegen das macOS-SDK**. Reihenfolge zum Prüfen:
+Kompiliert fehlerfrei gegen das macOS-SDK (Xcode 27.2 via xtool auf Linux, debug + release, 03.12.2026) – aber **nie am Mac ausgefuehrt**. Reihenfolge zum Pruefen:
 
 1. `swift build` – Compile-Fehler/Warnungen (insbes. Concurrency-Warnungen bei `MPRemoteCommandCenter`-Handlern,
    `Process.terminationHandler`, `Task.detached` mit `Process`; Typinferenz in den `LoadingView`-Closures).
