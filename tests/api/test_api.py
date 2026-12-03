@@ -370,3 +370,12 @@ async def test_narrations_kontext_aus_beat_uhrzeit_verlauf(harness):
     ctx = await core.controller.context_provider(None, Track(ref=TrackRef.parse("youtube:q"),
                                                              title="Q"))
     assert "mood" not in ctx and "next_days_since" not in ctx
+
+
+async def test_core_stop_bricht_downloads_ab(make_harness):
+    """Fund 9: Core.stop bricht laufende YouTube-Downloads ab."""
+    h = await make_harness(llm=False, jellyfin=False)
+    yt = h.core.youtube
+    assert yt is not None and not yt._shutdown.is_set()
+    await h.core.stop()
+    assert yt._shutdown.is_set()

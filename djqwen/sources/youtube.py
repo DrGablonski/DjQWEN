@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
@@ -80,6 +81,12 @@ class YouTubeSource:
                  cache: CachePort | None = None) -> None:
         self.settings = settings or YouTubeSettings()
         self.cache = cache
+        self._shutdown = threading.Event()     # abort_downloads(): alles abbrechen
+
+    def abort_downloads(self) -> None:
+        """Laufende Downloads abbrechen und keine neuen mehr starten (Core.stop). yt-dlp
+        bricht beim naechsten Fortschritts-Hook ab."""
+        self._shutdown.set()
 
     # ------------------------------------------------------------ Optionen
     def _base_opts(self) -> dict[str, Any]:
@@ -237,16 +244,34 @@ class YouTubeSource:
         return opts
 
     def _download_sync(self, track: Track, dest_dir: str,
-                       progress: Callable[[float], None] | None) -> str:
+                       progress: Callable[[float], None] | None,
+                       cancel: threading.Event | None = None) -> str:
         import yt_dlp
         opts = self._download_opts(dest_dir, progress)
+        shutdown = self._shutdown
+        cancelled_cls = getattr(yt_dlp.utils, "DownloadCancelled", _DownloadAborted)
+
+        def aborted() -> bool:
+            return shutdown.is_set() or (cancel is not None and cancel.is_set())
+
+        def abort_hook(_d: dict) -> None:
+            # yt-dlp ruft die Hooks waehrend des Downloads laufend auf: hier abbrechen
+            if aborted():
+                raise cancelled_cls("Download abgebrochen")
+        opts["progress_hooks"] = [abort_hook, *opts.get("progress_hooks", [])]
         target = str(track.extra.get("url") or self.video_url(track.ref.id))
+        if aborted():
+            raise MediaError("Download abgebrochen")
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(target, download=True)
                 path = ydl.prepare_filename(info) if info else ""
-        except yt_dlp.utils.DownloadError as exc:
-            raise MediaError(f"Download fehlgeschlagen: {_clean(exc)}") from exc
+        except Exception as exc:  # noqa: BLE001
+            if aborted():
+                raise MediaError("Download abgebrochen") from exc
+            if isinstance(exc, yt_dlp.utils.DownloadError):
+                raise MediaError(f"Download fehlgeschlagen: {_clean(exc)}") from exc
+            raise
         path = _locate_result(path, dest_dir, track.ref.id)
         return path
 
@@ -269,8 +294,15 @@ class YouTubeSource:
         dest_dir = self.settings.tmp_dir or tempfile.mkdtemp(prefix="djqwen-yt-")
         own_dir = not self.settings.tmp_dir
         try:
-            path = await asyncio.to_thread(self._download_sync, track, dest_dir,
-                                           progress)
+            cancel = threading.Event()
+            try:
+                # Eigener Daemon-Thread statt asyncio.to_thread: der Default-Executor wuerde
+                # asyncio.run beim Beenden bis zum Download-Ende aufhalten (SIGTERM haengt).
+                path = await _in_daemon_thread(self._download_sync, track, dest_dir,
+                                               progress, cancel)
+            except asyncio.CancelledError:
+                cancel.set()                 # yt-dlp bricht beim naechsten Hook ab
+                raise
             if self.cache is not None:
                 path = await asyncio.to_thread(
                     self.cache.add, ref, path, title=track.title,
@@ -352,6 +384,40 @@ def _make_progress_hook(progress: Callable[[float], None]) -> Callable[[dict], N
         except Exception:  # Callback-Fehler darf den Download nicht kippen
             log.debug("Fortschritts-Callback fehlgeschlagen", exc_info=True)
     return hook
+
+
+class _DownloadAborted(Exception):
+    """Ersatz, falls yt-dlp kein ``DownloadCancelled`` kennt."""
+
+
+async def _in_daemon_thread(fn: Callable[..., Any], *args: Any) -> Any:
+    """``fn(*args)`` in einem Daemon-Thread; das Ergebnis kommt als awaitable zurueck.
+    Anders als ``asyncio.to_thread`` haelt ein noch laufender Thread weder
+    ``asyncio.run`` (shutdown_default_executor) noch das Prozessende auf."""
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future = loop.create_future()
+
+    def deliver(ok: bool, value: Any) -> None:
+        if fut.done():
+            return
+        if ok:
+            fut.set_result(value)
+        else:
+            fut.set_exception(value)
+
+    def run() -> None:
+        try:
+            res: Any = fn(*args)
+            ok = True
+        except BaseException as exc:  # noqa: BLE001 – an den Aufrufer weiterreichen
+            res, ok = exc, False
+        try:
+            loop.call_soon_threadsafe(deliver, ok, res)
+        except RuntimeError:             # Loop schon zu
+            pass
+
+    threading.Thread(target=run, name="djqwen-yt-download", daemon=True).start()
+    return await fut
 
 
 def _locate_result(path: str, dest_dir: str, video_id: str) -> str:

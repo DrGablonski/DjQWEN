@@ -231,6 +231,9 @@ class Core:
         if not self.started:
             return
         self.started = False
+        if self.youtube is not None:
+            # laufende yt-dlp-Downloads abbrechen – sonst wartet das Beenden auf sie
+            self.youtube.abort_downloads()
         for t in self._loops:
             t.cancel()
         if self._sleep_task is not None:

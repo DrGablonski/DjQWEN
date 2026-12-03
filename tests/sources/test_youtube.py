@@ -271,3 +271,59 @@ def test_progress_hook_toleriert_callback_fehler(fake_yt_dlp):
     hook({"status": "downloading", "downloaded_bytes": 1})  # ohne total
     hook({"status": "error"})
     hook({"status": "finished"})  # darf nichts werfen
+
+
+class SlowYDL(FakeYoutubeDL):
+    """Download, der ~5 s laeuft und dabei regelmaessig die Fortschritts-Hooks ruft."""
+    running = 0
+
+    def extract_info(self, target, download=False):
+        import time as _t
+        SlowYDL.running += 1
+        try:
+            for i in range(250):
+                for hook in self.opts.get("progress_hooks") or []:
+                    hook({"status": "downloading", "downloaded_bytes": i, "total_bytes": 250})
+                _t.sleep(0.02)
+        finally:
+            SlowYDL.running -= 1
+        return {"id": "aaa11111111"}
+
+
+def test_abgebrochener_download_blockiert_das_beenden_nicht(fake_yt_dlp, tmp_path):
+    """Fund 9: Task-Abbruch bricht den yt-dlp-Download ab; asyncio.run wartet nicht auf
+    den Download-Thread (sonst haengt SIGTERM bis zum Download-Ende)."""
+    import asyncio
+    import time as _t
+    fake_yt_dlp.YoutubeDL = SlowYDL
+    src = YouTubeSource(cache=FakeCache({}))
+    track = Track(ref=TrackRef(SourceKind.YOUTUBE, "aaa11111111"), title="x")
+
+    async def main():
+        task = asyncio.ensure_future(src.materialize(track))
+        await asyncio.sleep(0.2)
+        assert SlowYDL.running == 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    t0 = _t.monotonic()
+    asyncio.run(main())
+    assert _t.monotonic() - t0 < 1.5
+    deadline = _t.monotonic() + 1.0
+    while SlowYDL.running and _t.monotonic() < deadline:
+        _t.sleep(0.02)
+    assert SlowYDL.running == 0              # Thread wurde wirklich abgebrochen
+
+
+async def test_abort_downloads_beendet_laufende_downloads(fake_yt_dlp, tmp_path):
+    import asyncio
+    fake_yt_dlp.YoutubeDL = SlowYDL
+    src = YouTubeSource(cache=FakeCache({}))
+    track = Track(ref=TrackRef(SourceKind.YOUTUBE, "aaa11111111"), title="x")
+    task = asyncio.ensure_future(src.materialize(track))
+    await asyncio.sleep(0.2)
+    src.abort_downloads()
+    with pytest.raises(MediaError, match="abgebrochen"):
+        await asyncio.wait_for(task, 1.5)
+    with pytest.raises(MediaError, match="abgebrochen"):   # danach keine neuen Downloads
+        await src.materialize(track)
