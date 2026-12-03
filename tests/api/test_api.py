@@ -347,3 +347,26 @@ async def test_artwork_und_play_ausserhalb_der_wurzeln_verboten(harness, tmp_pat
     resp = await harness.req("POST", "/play", json={"ref": f"file:{secret}", "when": "now"})
     assert resp.status in (400, 404)
     assert harness.core.snapshot()["state"] != "playing"
+
+
+async def test_narrations_kontext_aus_beat_uhrzeit_verlauf(harness):
+    """Fund 8: der Core fuellt den Narrator-Kontext (Stimmung, Uhrzeit, Tage seit zuletzt)."""
+    import time as _time
+
+    from djqwen.model import Track, TrackRef
+    core = harness.core
+    assert core.controller.context_provider is not None
+    nxt = Track(ref=TrackRef.parse("youtube:abc11111111"), title="N")
+    core.history.log(nxt, seconds=100.0)
+    core.db.execute("UPDATE plays SET played_at = ? WHERE ref = ?",
+                    (_time.time() - 20 * 86400, "youtube:abc11111111"))
+    core.beat.song_summary = lambda: {"seconds": 60.0, "bpm": 124.0, "energy": 0.6,
+                                      "drops": 1, "section": "groove"}
+    ctx = await core.controller.context_provider(Track(ref=TrackRef.parse("youtube:p"),
+                                                       title="P"), nxt)
+    assert ctx["hour"] == _time.localtime().tm_hour
+    assert ctx["mood"]["bpm"] == 124.0
+    assert 19.5 < ctx["next_days_since"] < 20.5
+    ctx = await core.controller.context_provider(None, Track(ref=TrackRef.parse("youtube:q"),
+                                                             title="Q"))
+    assert "mood" not in ctx and "next_days_since" not in ctx

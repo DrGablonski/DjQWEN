@@ -205,3 +205,54 @@ async def test_pause_then_resume_during_loading_plays(harness):
     await h.ctl.resume()
     await task
     assert h.ctl.state == PlayState.PLAYING and h.engine.state == PlayState.PLAYING
+
+
+# ------------------------------------------------------------------ Fund 8
+class CtxNarrator(FakeNarrator):
+    def __init__(self):
+        super().__init__(0.0)
+        self.contexts = []
+
+    async def transition(self, prev, nxt, context):
+        self.contexts.append(context)
+        return await super().transition(prev, nxt, context)
+
+
+async def test_narrator_gets_tracks_and_context_provider_data(harness):
+    """Verlauf als Track-Objekte (neuester zuerst) + Kontext-Hook (Stimmung/Uhrzeit/...)."""
+    from djqwen.dj.moderator import Moderator
+    from djqwen.model import Track
+    nar = CtxNarrator()
+    h = await harness(["a", "b", "c"], seconds=1.5, narrator=nar)
+    seen = []
+
+    async def provider(prev, nxt):
+        seen.append((prev.title if prev else None, nxt.title))
+        return {"mood": {"bpm": 128, "energy": 0.7, "drops": 2}, "hour": 22,
+                "next_days_since": 30}
+    h.ctl.context_provider = provider
+    await h.ctl.enqueue([tr("a"), tr("b"), tr("c")])
+    await h.wait(lambda: h.played() == ["a", "b", "c"] and h.ctl.state == PlayState.STOPPED,
+                 timeout=15)
+    assert seen[0] == (None, "a") and ("b", "c") in seen
+    first, last = nar.contexts[0], nar.contexts[-1]
+    assert first["first"] is True and last["first"] is False
+    assert all(isinstance(t, Track) for t in last["history"])
+    assert [t.title for t in last["history"]] == ["a"]       # a vorbei, b laeuft noch
+    assert last["hour"] == 22 and last["mood"]["bpm"] == 128
+    # Der Moderator baut daraus wirklich einen Prompt mit Verlauf/Stimmung/Uhrzeit
+    prompt = Moderator()._build_prompt(tr("b"), tr("c"), last, last["mood"])
+    assert "Zuletzt gespielt: a" in prompt and "BPM 128" in prompt
+    assert "22 Uhr" in prompt and "30 Tagen" in prompt
+
+
+async def test_failing_context_provider_does_not_block_narration(harness):
+    nar = CtxNarrator()
+    h = await harness(["a"], seconds=1.5, narrator=nar)
+
+    def provider(prev, nxt):
+        raise RuntimeError("kaputt")
+    h.ctl.context_provider = provider
+    await h.ctl.enqueue([tr("a")])
+    await h.wait(lambda: h.of("dj"))
+    assert nar.contexts and nar.contexts[0]["first"] is True

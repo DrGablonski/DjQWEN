@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Coroutine
+from typing import Any, Awaitable, Callable, Coroutine
 
 from djqwen.audio.engine import Engine
 from djqwen.redact import redact
@@ -101,6 +101,9 @@ class PlayerController:
         self._closed = False
         self._started_at = 0.0
         self._pause_pending = False      # Pause waehrend LOADING: nach dem Laden anwenden
+        # Zusatz-Kontext fuer den Narrator (WP5: Stimmung des laufenden Titels, Uhrzeit,
+        # "seit N Tagen nicht gehoert"): fn(prev, next) -> dict oder Awaitable[dict]
+        self.context_provider: Callable[[Track | None, Track], Any] | None = None
 
     # ------------------------------------------------------------ Lebenszyklus
     async def start(self) -> None:
@@ -607,9 +610,22 @@ class PlayerController:
         ctx: dict[str, Any] = {
             "origin": item.origin,
             "dj_mode": self.dj_mode,
-            "history": [t.title for t in self.queue.history_tracks(5)],
+            "first": prev is None,
+            # Track-Objekte, neuester zuerst (so erwartet sie der Moderator)
+            "history": list(reversed(self.queue.history_tracks(5))),
             "upcoming": [it.track.title for it in self.queue.upcoming[:3]],
         }
+        if self.context_provider is not None:
+            try:
+                extra = self.context_provider(prev, item.track)
+                if asyncio.iscoroutine(extra) or isinstance(extra, asyncio.Future):
+                    extra = await extra
+                if isinstance(extra, dict):
+                    ctx.update(extra)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 – Kontext ist Beiwerk, Ansage kommt trotzdem
+                log.warning("Narrator-Kontext fehlgeschlagen", exc_info=True)
         try:
             return await asyncio.wait_for(self.narrator.transition(prev, item.track, ctx),
                                           timeout=self.settings.narrator_timeout)
