@@ -40,10 +40,10 @@ struct DjQwenApp: App {
         }
         .defaultSize(width: 1180, height: 760)
         .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             PlaybackCommands(store: delegate.store)
-            SidebarCommands()
+            AppNavigationCommands(store: delegate.store)
             CommandGroup(replacing: .newItem) {}
         }
 
@@ -56,13 +56,6 @@ struct DjQwenApp: App {
             Image(nsImage: AppResources.trayIcon)
         }
         .menuBarExtraStyle(.window)
-
-        Settings {
-            SettingsView()
-                .environment(delegate.store)
-                .tint(Theme.accent)
-                .preferredColorScheme(colorScheme)
-        }
     }
 }
 
@@ -104,6 +97,31 @@ struct PlaybackCommands: Commands {
                 .keyboardShortcut("1", modifiers: .command)
             Button("Frag DjQwen") { store.selection = .ask }
                 .keyboardShortcut("k", modifiers: .command)
+        }
+    }
+}
+
+/// ⌘, öffnet die Einstellungen im Hauptfenster (kein separates Einstellungsfenster);
+/// ⌃⌘S klappt die Seitenleiste ein/aus.
+@MainActor
+struct AppNavigationCommands: Commands {
+    let store: AppStore
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Einstellungen …") {
+                store.selection = .settings
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .keyboardShortcut(",", modifiers: .command)
+        }
+        CommandGroup(before: .sidebar) {
+            Button("Seitenleiste ein-/ausblenden") {
+                NotificationCenter.default.post(name: .toggleSidebar, object: nil)
+            }
+            .keyboardShortcut("s", modifiers: [.command, .control])
         }
     }
 }

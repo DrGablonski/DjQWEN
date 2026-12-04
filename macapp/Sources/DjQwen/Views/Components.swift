@@ -46,16 +46,17 @@ struct ArtworkView: View {
                     .interpolation(.high)
                     .scaledToFill()
             } else {
-                Rectangle().fill(Theme.accentGradient).opacity(0.35)
+                Rectangle().fill(LinearGradient(colors: [Theme.accent.opacity(0.45), Theme.accentSecondary.opacity(0.35)],
+                                                startPoint: .topLeading, endPoint: .bottomTrailing))
                 Image(systemName: symbol)
-                    .font(.system(size: max(10, size * 0.38), weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .font(.system(size: max(10, size * 0.34), weight: .medium))
+                    .foregroundStyle(.white.opacity(0.7))
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(.primary.opacity(0.08), lineWidth: 1))
+            .strokeBorder(.primary.opacity(0.10), lineWidth: 0.5))
         .task(id: "\(ref)|\(pixelSize)|\(store.isOnline)") {
             image = ArtworkCache.shared.cached(ref: ref, size: pixelSize)
             guard image == nil else { return }
@@ -72,10 +73,10 @@ struct SourceBadge: View {
 
     var body: some View {
         Text(source.label)
-            .font(.caption2.weight(.bold))
+            .font(.system(size: 9.5, weight: .bold))
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .foregroundStyle(.white)
-            .background(color, in: Capsule())
+            .foregroundStyle(color)
+            .background(color.opacity(0.16), in: Capsule())
             .accessibilityLabel("Quelle \(source.label)")
     }
 
@@ -83,7 +84,7 @@ struct SourceBadge: View {
         switch source {
         case .jellyfin: return Theme.jellyfin
         case .youtube: return Theme.youtube
-        default: return .gray
+        default: return .secondary
         }
     }
 }
@@ -117,46 +118,74 @@ struct HealthDot: View {
 
 // MARK: - Titelzeile + Kontextmenue
 
-/// Eine Titelzeile fuer Listen (Suche, Alben, Playlists, Verlauf).
+/// Eine Titelzeile fuer Listen (Suche, Alben, Playlists, Verlauf): Hover-Hintergrund,
+/// Abspiel-Symbol statt Nummer beim Ueberfahren, laufender Titel in Akzentfarbe.
 struct TrackRow: View {
+    @Environment(AppStore.self) private var store
     let track: Track
     var showArtwork = true
     var index: Int?
     var trailing: String?
+    @State private var hovering = false
+
+    private var isCurrent: Bool { store.track?.ref == track.ref }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             if let index {
-                Text("\(index)")
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, alignment: .trailing)
+                ZStack {
+                    if hovering {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.primary)
+                    } else if isCurrent && store.isPlaying {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.accent)
+                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                    } else {
+                        Text("\(index)")
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(isCurrent ? Theme.accent : Color.secondary)
+                    }
+                }
+                .frame(width: 24)
             }
             if showArtwork {
-                ArtworkView(track: track, size: 36, cornerRadius: 5)
+                ArtworkView(track: track, size: 40, cornerRadius: 6)
+                    .overlay {
+                        if hovering && index == nil {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.black.opacity(0.45))
+                            Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(.white)
+                        }
+                    }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isCurrent ? Theme.accent : Color.primary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             if let trailing {
                 Text(trailing)
-                    .font(.caption)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
             SourceBadge(source: track.source)
             Text(track.duration > 0 ? formatTime(track.duration) : "")
-                .font(.callout.monospacedDigit())
+                .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 48, alignment: .trailing)
         }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .rowHighlight(active: isCurrent && !hovering)
+        .onHover { hovering = $0 }
     }
 
     private var subtitle: String {
@@ -254,8 +283,9 @@ struct CoreUnavailableView: View {
             HStack {
                 Button("Erneut versuchen") { sidecar.retry() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
                 Button("Log öffnen") { sidecar.openLog() }
-                SettingsLink { Text("Einstellungen …") }
+                Button("Einstellungen …") { store.selection = .settings }
             }
         }
     }
@@ -293,7 +323,7 @@ struct LoadingView<Value, Content: View>: View {
                         Button("Erneut versuchen") { Task { await reload() } }
                     }
                 } else {
-                    ProgressView("Lade …")
+                    LoadingDots()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -317,7 +347,26 @@ struct LoadingView<Value, Content: View>: View {
     }
 }
 
-/// Toast-Einblendung oben im Fenster.
+/// Drei huepfende Punkte als Ladeanzeige.
+struct LoadingDots: View {
+    @State private var phase = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Color.secondary)
+                    .frame(width: 10, height: 10)
+                    .offset(y: phase ? -6 : 3)
+                    .animation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true).delay(Double(i) * 0.15),
+                               value: phase)
+            }
+        }
+        .onAppear { phase = true }
+    }
+}
+
+/// Toast-Einblendung oben im Fenster (Glas-Kapsel).
 struct ToastView: View {
     let toast: Toast
     let dismiss: () -> Void
@@ -327,22 +376,25 @@ struct ToastView: View {
             Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(toast.isError ? Color.orange : Color.green)
             Text(toast.text)
-                .font(.callout)
+                .font(.system(size: 13, weight: .medium))
                 .lineLimit(2)
             Button(action: dismiss) {
-                Image(systemName: "xmark").font(.caption.weight(.bold))
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14).padding(.vertical, 9)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.regularMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
-        .padding(.top, 10)
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+        .padding(.top, 12)
     }
 }
 
-/// Ueberschrift fuer Detailseiten.
+/// Seitenueberschrift: grosse Serifenschrift, darunter eine kleine Zeile.
+/// `topInset` Platz fuer die Ampel-Knoepfe (nur auf Seiten ohne Zurueck-Knopf noetig; der
+/// Root legt ihn ohnehin als Sicherheitsabstand an).
 struct PageHeader<Trailing: View>: View {
     let title: String
     var subtitle: String?
@@ -355,24 +407,70 @@ struct PageHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.largeTitle.weight(.bold))
+        HStack(alignment: .lastTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).display(44).lineLimit(1).minimumScaleFactor(0.6)
                 if let subtitle {
-                    Text(subtitle).foregroundStyle(.secondary)
+                    Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
             Spacer()
             trailing()
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 8)
+        .padding(.horizontal, Theme.pageInset)
+        .padding(.top, Theme.topRoom)
+        .padding(.bottom, 10)
     }
 }
 
 extension PageHeader where Trailing == EmptyView {
     init(_ title: String, subtitle: String? = nil) {
         self.init(title, subtitle: subtitle) { EmptyView() }
+    }
+}
+
+/// Eingabefeld im Pillen-Stil (Suche, Filter, Chat).
+struct PillField: View {
+    let prompt: String
+    @Binding var text: String
+    var symbol: String?
+    var font: Font = .system(size: 14)
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let symbol { Image(systemName: symbol).foregroundStyle(.secondary) }
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(font)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.regularMaterial.opacity(0.7), in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.5))
+    }
+}
+
+/// Kleine Abschnittsueberschrift (Serif) fuer Regale und Gruppen.
+struct SectionTitle: View {
+    let title: String
+    var subtitle: String?
+
+    init(_ title: String, subtitle: String? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).display(26)
+            if let subtitle {
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
     }
 }

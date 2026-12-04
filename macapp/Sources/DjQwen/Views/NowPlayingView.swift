@@ -8,35 +8,33 @@ struct NowPlayingView: View {
 
     var body: some View {
         CoreGate {
-            HStack(spacing: 0) {
+            HStack(spacing: 18) {
                 stage
                     .frame(minWidth: 340, maxWidth: .infinity)
-                Divider()
                 QueueView()
-                    .frame(minWidth: 300, idealWidth: 360, maxWidth: 440)
+                    .frame(minWidth: 300, idealWidth: 350, maxWidth: 420)
+                    .glassSurface(radius: Theme.panelRadius, fill: 0.05)
             }
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Picker("Bühne", selection: $showBaer) {
-                    Label("Bär", systemImage: "pawprint").tag(true)
-                    Label("Cover", systemImage: "photo").tag(false)
-                }
-                .pickerStyle(.segmented)
-                .help("Bär-Bühne oder großes Cover")
-            }
+            .padding(.horizontal, 22)
+            .padding(.top, Theme.topRoom - 8)
+            .padding(.bottom, 18)
         }
     }
 
     private var stage: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 22) {
+            Spacer(minLength: 0)
             Group {
                 if showBaer {
                     BaerStageView()
                         .aspectRatio(4.0 / 3.0, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius + 4, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius + 4, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.10), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.4), radius: 28, y: 14)
                 } else {
-                    ArtworkView(track: store.track, size: 380, cornerRadius: Theme.cardRadius)
-                        .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+                    ArtworkView(track: store.track, size: 380, cornerRadius: Theme.panelRadius)
+                        .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
                         .overlay(alignment: .bottom) {
                             if store.dj.speaking, !store.dj.text.isEmpty {
                                 DJCaption(text: store.dj.text).padding(12)
@@ -44,14 +42,17 @@ struct NowPlayingView: View {
                         }
                 }
             }
-            .frame(maxWidth: 640, maxHeight: 460)
+            .frame(maxWidth: 640, maxHeight: 470)
 
             trackInfo
             Spacer(minLength: 0)
         }
-        .padding(24)
+        .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(backgroundGlow)
+        .overlay(alignment: .topTrailing) {
+            CapsulePicker(items: [(true, "Bär"), (false, "Cover")], selection: $showBaer)
+                .help("Bär-Bühne oder großes Cover")
+        }
     }
 
     @ViewBuilder
@@ -59,11 +60,11 @@ struct NowPlayingView: View {
         if let t = store.track {
             VStack(spacing: 6) {
                 Text(t.title)
-                    .font(.title.weight(.bold))
+                    .display(32, weight: .medium)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 Text([t.artist, t.album].filter { !$0.isEmpty }.joined(separator: " — "))
-                    .font(.title3)
+                    .font(.system(size: 15))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 HStack(spacing: 8) {
@@ -88,7 +89,7 @@ struct NowPlayingView: View {
         } else {
             VStack(spacing: 10) {
                 Text("Bereit für Musik")
-                    .font(.title2.weight(.semibold))
+                    .display(32, weight: .medium)
                 Text("Suche einen Titel (⌘F), stöbere in der Bibliothek oder lass den DJ übernehmen.")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -99,15 +100,10 @@ struct NowPlayingView: View {
                         store.play()
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
                 }
             }
         }
-    }
-
-    private var backgroundGlow: some View {
-        RadialGradient(colors: [Theme.accent.opacity(store.isPlaying ? 0.16 : 0.06), .clear],
-                       center: .top, startRadius: 10, endRadius: 520)
-            .animation(.easeInOut(duration: 0.6), value: store.isPlaying)
     }
 }
 
@@ -119,7 +115,7 @@ struct QueueView: View {
         VStack(spacing: 0) {
             HStack {
                 Text("Als Nächstes")
-                    .font(.headline)
+                    .display(22)
                 Spacer()
                 if store.djMode {
                     Label("DJ füllt nach", systemImage: "sparkles")
@@ -130,8 +126,9 @@ struct QueueView: View {
                     .buttonStyle(.borderless)
                     .disabled(store.queue.items.isEmpty)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
 
             if store.queue.items.isEmpty {
                 ContentUnavailableView {
@@ -159,7 +156,7 @@ struct QueueView: View {
                         store.moveQueue(from: source, to: destination)
                     }
                 }
-                .listStyle(.inset)
+                .listStyle(.plain)
                 .scrollContentBackground(.hidden)
             }
             if store.queue.historyLen > 0 {
@@ -219,7 +216,7 @@ struct QueueRow: View {
             }
         }
         .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        .rowHighlight()
         .onHover { hovering = $0 }
     }
 }

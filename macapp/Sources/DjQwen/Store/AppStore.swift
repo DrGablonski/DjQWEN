@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Seiten der Sidebar.
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
-    case nowPlaying, search, artists, albums, jellyfinPlaylists, recent, myPlaylists, history, cache, ask
+    case nowPlaying, search, artists, albums, jellyfinPlaylists, recent, myPlaylists, history, cache, ask, settings
 
     var id: String { rawValue }
 
@@ -21,6 +21,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         case .history: return "Verlauf & Statistik"
         case .cache: return "Cache & Downloads"
         case .ask: return "Frag DjQwen"
+        case .settings: return "Einstellungen"
         }
     }
 
@@ -36,6 +37,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         case .history: return "chart.bar.xaxis"
         case .cache: return "arrow.down.circle"
         case .ask: return "bubble.left.and.text.bubble.right"
+        case .settings: return "gearshape"
         }
     }
 }

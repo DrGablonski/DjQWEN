@@ -12,7 +12,8 @@ let package = Package(
             path: "Sources/DjQwen",
             // Flache Ressourcen (eindeutige Dateinamen!) – .process wuerde Unterordner
             // plattklopfen und bei doppelten Namen (000.png) den Build abbrechen.
-            resources: [.process("Resources")],
+            // Clip-Paket (Bär v3) behaelt seine Ordnerstruktur: liegt neben Resources/, damit .process nicht flachklopft.
+            resources: [.copy("BaerClips"), .process("Resources")],
             // Sprachmodus 5: Concurrency-Pruefungen nur als Warnungen.
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [

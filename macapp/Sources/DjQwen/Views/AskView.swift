@@ -21,7 +21,6 @@ struct AskView: View {
                         .buttonStyle(.borderless)
                 }
             }
-            Divider()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -34,14 +33,17 @@ struct AskView: View {
                         }
                         if store.chatBusy {
                             HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
+                                LoadingDots().scaleEffect(0.5).frame(width: 40, height: 16)
                                 Text("DjQwen denkt nach …")
                                     .foregroundStyle(.secondary)
                             }
                             .id("busy")
                         }
                     }
-                    .padding(20)
+                    .padding(.horizontal, Theme.pageInset)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: 820)
+                    .frame(maxWidth: .infinity)
                 }
                 .onChange(of: store.chat.count) {
                     if let last = store.chat.last {
@@ -49,7 +51,6 @@ struct AskView: View {
                     }
                 }
             }
-            Divider()
             inputBar
         }
         .onAppear { inputFocused = true }
@@ -61,7 +62,7 @@ struct AskView: View {
                 .foregroundStyle(.secondary)
             FlowRow(items: suggestions) { s in
                 Button(s) { send(s) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SuggestionChipStyle())
             }
             if store.health.llm.ok == false {
                 Label("Das LLM ist gerade nicht erreichbar – DjQwen antwortet eingeschränkt.",
@@ -77,23 +78,39 @@ struct AskView: View {
         HStack(spacing: 10) {
             TextField("Nachricht an DjQwen …", text: $input, axis: .vertical)
                 .textFieldStyle(.plain)
+                .font(.system(size: 14))
                 .lineLimit(1...5)
                 .focused($inputFocused)
                 .onSubmit { send(input) }
-                .padding(10)
-                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             Button {
                 send(input)
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(Theme.accent)
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(canSend ? Theme.accent : Color.primary.opacity(0.18)))
             }
-            .buttonStyle(.plain)
-            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.chatBusy)
+            .buttonStyle(PressStyle(scale: 0.9))
+            .disabled(!canSend)
             .keyboardShortcut(.return, modifiers: .command)
         }
-        .padding(14)
+        .padding(.leading, 18)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .background(.regularMaterial.opacity(0.7), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .strokeBorder(inputFocused ? Theme.accent.opacity(0.6) : Color.primary.opacity(0.10),
+                          lineWidth: inputFocused ? 1.5 : 0.5))
+        .animation(Theme.quick, value: inputFocused)
+        .frame(maxWidth: 820)
+        .padding(.horizontal, Theme.pageInset)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var canSend: Bool {
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.chatBusy
     }
 
     private func send(_ text: String) {
@@ -117,9 +134,10 @@ private struct ChatBubble: View {
                         .foregroundStyle(Theme.accent)
                 }
                 Text(message.text)
+                    .font(.system(size: 14))
                     .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
                     .foregroundStyle(message.role == .user ? Color.white : Color.primary)
                     .background(bubbleBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 ForEach(message.actions, id: \.self) { action in
@@ -135,9 +153,22 @@ private struct ChatBubble: View {
     private var bubbleBackground: AnyShapeStyle {
         switch message.role {
         case .user: return AnyShapeStyle(Theme.accentGradient)
-        case .assistant: return AnyShapeStyle(.quaternary)
+        case .assistant: return AnyShapeStyle(Color.primary.opacity(0.09))
         case .system: return AnyShapeStyle(Color.orange.opacity(0.2))
         }
+    }
+}
+
+/// Vorschlags-Chip: Kapsel mit Haarlinie, federt beim Druck.
+struct SuggestionChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .medium))
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08)))
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.5))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.spring(duration: 0.2, bounce: 0.3), value: configuration.isPressed)
     }
 }
 

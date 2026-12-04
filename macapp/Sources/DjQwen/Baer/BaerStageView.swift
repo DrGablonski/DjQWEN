@@ -75,26 +75,18 @@ struct BaerFrame {
     }
 }
 
-/// Native Baer-Buehne: Club-Hintergrund, Lichtkegel im Takt, Baer wippt/jubelt/spricht.
-/// Getaktet durch `beat`-Events; laeuft nur bei Wiedergabe oder Ansage mit 60 fps.
+/// Native Baer-Buehne. Mit Clip-Paket (Resources/BaerClips): beat-synchroner Plüsch-Bär v3 mit
+/// Buehne, Pult und Scheinwerfern. Ohne Paket: die alten 4 Sprites (Fallback).
 struct BaerStageView: View {
     @Environment(AppStore.self) private var store
     var showsCaption = true
 
     var body: some View {
-        let animating = store.isPlaying || store.dj.speaking
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !animating)) { context in
-            let f = BaerFrame.compute(store: store, date: context.date)
-            GeometryReader { geo in
-                ZStack {
-                    backdrop(f)
-                    lights(f, size: geo.size)
-                    bear(f, size: geo.size)
-                    Color.white.opacity(f.flash).allowsHitTesting(false)
-                }
-                .scaleEffect(f.zoom)
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
+        Group {
+            if let engine = BaerEngine.shared {
+                clipStage(engine)
+            } else {
+                spriteStage
             }
         }
         .overlay(alignment: .bottom) {
@@ -117,6 +109,40 @@ struct BaerStageView: View {
         .animation(.easeInOut(duration: 0.25), value: store.dj.speaking)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityLabel("Bär-DJ")
+    }
+
+    private func clipStage(_ engine: BaerEngine) -> some View {
+        // Der Bär lebt auch im Leerlauf (Kaffee-Clip), daher immer ~30 fps solange die Ansicht steht.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let scene = engine.advance(store: store, date: context.date)
+            let f = BaerFrame.compute(store: store, date: context.date)
+            GeometryReader { geo in
+                BaerClipScene(pack: engine.pack, scene: scene, size: geo.size)
+                    .overlay(Color.white.opacity(f.flash).allowsHitTesting(false))
+                    .scaleEffect(f.zoom, anchor: UnitPoint(x: 0.5, y: 0.45))
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
+        }
+    }
+
+    /// Fallback: analytisch animierte Einzelbilder.
+    private var spriteStage: some View {
+        let animating = store.isPlaying || store.dj.speaking
+        return TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !animating)) { context in
+            let f = BaerFrame.compute(store: store, date: context.date)
+            GeometryReader { geo in
+                ZStack {
+                    backdrop(f)
+                    lights(f, size: geo.size)
+                    bear(f, size: geo.size)
+                    Color.white.opacity(f.flash).allowsHitTesting(false)
+                }
+                .scaleEffect(f.zoom)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+            }
+        }
     }
 
     @ViewBuilder

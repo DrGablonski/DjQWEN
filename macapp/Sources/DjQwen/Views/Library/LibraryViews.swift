@@ -36,6 +36,37 @@ enum LibraryEntry: Decodable, Identifiable {
 
 // MARK: - Kuenstler
 
+/// Zeile fuer Kuenstler/Playlists: Cover, Name, Zaehler, Chevron bei Hover.
+struct BrowseRow: View {
+    let item: BrowseItem
+    var symbol: String
+    var circular = false
+    var countLabel: String?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ArtworkView(ref: item.artworkRef, fallbackURL: item.artworkURL, size: 44,
+                        cornerRadius: circular ? 22 : 8, symbol: symbol)
+            Text(item.name)
+                .font(.system(size: 14, weight: .medium))
+                .lineLimit(1)
+            Spacer()
+            if let countLabel {
+                Text(countLabel).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .opacity(hovering ? 1 : 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .rowHighlight()
+        .onHover { hovering = $0 }
+    }
+}
+
 struct ArtistsView: View {
     @State private var filter = ""
 
@@ -45,28 +76,27 @@ struct ArtistsView: View {
                 : artists.filter { $0.name.localizedCaseInsensitiveContains(filter) }
             VStack(spacing: 0) {
                 PageHeader("Künstler", subtitle: "\(artists.count) in Jellyfin") {
-                    TextField("Filtern", text: $filter)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 200)
+                    PillField(prompt: "Filtern", text: $filter, symbol: "line.3.horizontal.decrease")
+                        .frame(width: 220)
                 }
                 if artists.isEmpty {
                     ContentUnavailableView("Keine Künstler", systemImage: "music.mic",
                                            description: Text("Ist Jellyfin verbunden? Siehe Einstellungen."))
+                        .frame(maxHeight: .infinity)
                 } else {
-                    List(shown) { artist in
-                        NavigationLink(value: LibraryRoute.artist(artist)) {
-                            HStack(spacing: 10) {
-                                ArtworkView(ref: artist.artworkRef, fallbackURL: artist.artworkURL, size: 36,
-                                            cornerRadius: 18, symbol: "music.mic")
-                                Text(artist.name)
-                                Spacer()
-                                if let n = artist.trackCount {
-                                    Text("\(n)").foregroundStyle(.secondary).font(.caption)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(shown) { artist in
+                                NavigationLink(value: LibraryRoute.artist(artist)) {
+                                    BrowseRow(item: artist, symbol: "music.mic", circular: true,
+                                              countLabel: artist.trackCount.map { "\($0)" })
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(.horizontal, Theme.pageInset - 10)
+                        .padding(.bottom, 20)
                     }
-                    .listStyle(.inset)
                 }
             }
         }
@@ -84,7 +114,7 @@ struct ArtistDetailView: View {
             ScrollView {
                 PageHeader(artist.name, subtitle: "\(albums.count) Alben")
                 AlbumGrid(albums: albums)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, Theme.pageInset)
                     .padding(.bottom, 24)
             }
         }
@@ -103,7 +133,7 @@ struct AlbumsView: View {
                     ContentUnavailableView("Keine Alben", systemImage: "square.stack")
                 } else {
                     AlbumGrid(albums: albums)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, Theme.pageInset)
                         .padding(.bottom, 24)
                 }
             }
@@ -111,43 +141,76 @@ struct AlbumsView: View {
     }
 }
 
+/// Adaptives Raster: reflowt mit der Fensterbreite.
 struct AlbumGrid: View {
     let albums: [BrowseItem]
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 18)]
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 20, alignment: .top)]
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
             ForEach(albums) { album in
                 NavigationLink(value: LibraryRoute.album(album)) {
                     AlbumCard(album: album)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle(scale: 0.98))
             }
         }
+        .padding(.vertical, 6)
     }
 }
 
+/// Cover-Kachel: hebt sich bei Hover, Play-Knopf gleitet ein.
 struct AlbumCard: View {
+    @Environment(AppStore.self) private var store
     let album: BrowseItem
     @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(ref: album.artworkRef, fallbackURL: album.artworkURL, size: 150,
-                        cornerRadius: 10, symbol: "square.stack")
-                .shadow(color: .black.opacity(hovering ? 0.35 : 0.15), radius: hovering ? 10 : 4, y: 3)
-                .scaleEffect(hovering ? 1.03 : 1)
-            Text(album.name)
-                .font(.callout.weight(.medium))
-                .lineLimit(1)
-            Text([album.artist, album.year.map { String($0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { geo in
+                ArtworkView(ref: album.artworkRef, fallbackURL: album.artworkURL, size: geo.size.width,
+                            cornerRadius: 10, symbol: "square.stack")
+                    .overlay(alignment: .bottomTrailing) {
+                        Button(action: playAlbum) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .background(Circle().fill(Theme.accent))
+                                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                        }
+                        .buttonStyle(PressStyle(scale: 0.9))
+                        .padding(10)
+                        .opacity(hovering ? 1 : 0)
+                        .offset(y: hovering ? 0 : 8)
+                    }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .hoverLift()
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(album.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                Text([album.artist, album.year.map { String($0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
-        .frame(width: 150)
         .contentShape(Rectangle())
-        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
+        .onHover { hovering = $0 }
+        .animation(Theme.spring, value: hovering)
+    }
+
+    private func playAlbum() {
+        guard let api = store.api else { return }
+        let id = album.id
+        Task {
+            if let detail = try? await api.album(id), !detail.tracks.isEmpty {
+                store.playAll(detail.tracks)
+            }
+        }
     }
 }
 
@@ -160,21 +223,21 @@ struct JellyfinPlaylistsView: View {
                 PageHeader("Playlists", subtitle: "aus Jellyfin")
                 if lists.isEmpty {
                     ContentUnavailableView("Keine Jellyfin-Playlists", systemImage: "music.note.list")
+                        .frame(maxHeight: .infinity)
                 } else {
-                    List(lists) { pl in
-                        NavigationLink(value: LibraryRoute.jellyfinPlaylist(pl)) {
-                            HStack(spacing: 10) {
-                                ArtworkView(ref: pl.artworkRef, fallbackURL: pl.artworkURL, size: 36,
-                                            cornerRadius: 6, symbol: "music.note.list")
-                                Text(pl.name)
-                                Spacer()
-                                if let n = pl.trackCount {
-                                    Text("\(n) Titel").foregroundStyle(.secondary).font(.caption)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(lists) { pl in
+                                NavigationLink(value: LibraryRoute.jellyfinPlaylist(pl)) {
+                                    BrowseRow(item: pl, symbol: "music.note.list",
+                                              countLabel: pl.trackCount.map { "\($0) Titel" })
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(.horizontal, Theme.pageInset - 10)
+                        .padding(.bottom, 20)
                     }
-                    .listStyle(.inset)
                 }
             }
         }
@@ -200,19 +263,18 @@ struct RecentView: View {
                 }
                 if !albums.isEmpty {
                     AlbumGrid(albums: albums)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, Theme.pageInset)
                 }
                 if !tracks.isEmpty {
-                    VStack(spacing: 0) {
+                    LazyVStack(spacing: 0) {
                         ForEach(tracks) { t in
                             TrackRow(track: t)
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 3)
                                 .onTapGesture(count: 2) { store.play(t, when: .now) }
                                 .contextMenu { TrackMenuItems(track: t) }
-                            Divider().padding(.leading, 24)
                         }
                     }
+                    .padding(.horizontal, Theme.pageInset - 10)
+                    .padding(.vertical, 8)
                 }
             }
         }

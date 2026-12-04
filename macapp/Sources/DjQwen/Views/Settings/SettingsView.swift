@@ -2,22 +2,40 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// Einstellungen-Fenster (Settings-Scene, ⌘,).
+/// Einstellungen als Seite im Hauptfenster (Sidebar „Einstellungen“, ⌘,):
+/// Serifen-Titel, Kapsel-Reiter, darunter die gruppierten Formulare.
 struct SettingsView: View {
+    enum Tab: Hashable { case general, jellyfin, llm, dj, paths }
+    @State private var tab: Tab = .general
+
     var body: some View {
-        TabView {
-            GeneralSettings()
-                .tabItem { Label("Allgemein", systemImage: "gearshape") }
-            JellyfinSettings()
-                .tabItem { Label("Jellyfin", systemImage: "server.rack") }
-            LLMSettings()
-                .tabItem { Label("KI", systemImage: "brain") }
-            DJSettings()
-                .tabItem { Label("DJ", systemImage: "music.mic") }
-            PathSettings()
-                .tabItem { Label("Kern & Pfade", systemImage: "folder") }
+        VStack(spacing: 0) {
+            PageHeader("Einstellungen", subtitle: "Darstellung, Quellen, KI und DJ") {
+                CapsulePicker(items: [
+                    (Tab.general, "Allgemein"),
+                    (Tab.jellyfin, "Jellyfin"),
+                    (Tab.llm, "KI"),
+                    (Tab.dj, "DJ"),
+                    (Tab.paths, "Kern & Pfade"),
+                ], selection: $tab)
+            }
+            Group {
+                switch tab {
+                case .general: GeneralSettings()
+                case .jellyfin: JellyfinSettings()
+                case .llm: LLMSettings()
+                case .dj: DJSettings()
+                case .paths: PathSettings()
+                }
+            }
+            .id(tab)
+            .transition(.opacity)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: 780, maxHeight: .infinity)
+            .padding(.horizontal, Theme.pageInset - 10)
+            .frame(maxWidth: .infinity)
         }
-        .frame(width: 560, height: 460)
+        .animation(.easeOut(duration: 0.18), value: tab)
     }
 }
 

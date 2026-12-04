@@ -13,64 +13,83 @@ struct TrackCollectionView: View {
     var onRemove: ((Track) -> Void)?
 
     var body: some View {
-        List {
+        ScrollView {
             header
-                .listRowSeparator(.hidden)
-                .padding(.bottom, 8)
             if tracks.isEmpty {
                 Text("Keine Titel")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(30)
             }
-            ForEach(Array(tracks.enumerated()), id: \.offset) { pair in
-                let track = pair.element
-                TrackRow(track: track, showArtwork: showArtworkPerTrack, index: pair.offset + 1)
-                    .onTapGesture(count: 2) { store.play(track, when: .now) }
-                    .contextMenu {
-                        TrackMenuItems(track: track)
-                        if let onRemove {
-                            Divider()
-                            Button(role: .destructive) { onRemove(track) } label: {
-                                Label("Aus Playlist entfernen", systemImage: "minus.circle")
+            LazyVStack(spacing: 0) {
+                ForEach(Array(tracks.enumerated()), id: \.offset) { pair in
+                    let track = pair.element
+                    TrackRow(track: track, showArtwork: showArtworkPerTrack, index: pair.offset + 1)
+                        .onTapGesture(count: 2) { store.play(track, when: .now) }
+                        .contextMenu {
+                            TrackMenuItems(track: track)
+                            if let onRemove {
+                                Divider()
+                                Button(role: .destructive) { onRemove(track) } label: {
+                                    Label("Aus Playlist entfernen", systemImage: "minus.circle")
+                                }
                             }
                         }
-                    }
+                }
             }
+            .padding(.horizontal, Theme.pageInset - 10)
+            .padding(.bottom, 24)
         }
-        .listStyle(.inset)
         .navigationTitle(title)
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 20) {
-            ArtworkView(ref: artworkRef, fallbackURL: artworkURL, size: 170, cornerRadius: 12,
+        HStack(alignment: .bottom, spacing: 24) {
+            ArtworkView(ref: artworkRef, fallbackURL: artworkURL, size: 180, cornerRadius: 14,
                         symbol: "square.stack")
-                .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+                .shadow(color: .black.opacity(0.4), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
-                    .font(.largeTitle.weight(.bold))
+                    .display(46, weight: .medium)
                     .lineLimit(2)
+                    .minimumScaleFactor(0.6)
                 Text(subtitle)
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                 Text("\(tracks.count) Titel · \(formatTime(tracks.reduce(0) { $0 + $1.duration }))")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
-                HStack {
-                    Button { store.playAll(tracks) } label: { Label("Abspielen", systemImage: "play.fill") }
-                        .buttonStyle(.borderedProminent)
-                    Button { store.playAll(tracks, shuffled: true) } label: {
-                        Label("Zufällig", systemImage: "shuffle")
+                HStack(spacing: 10) {
+                    Button { store.playAll(tracks) } label: {
+                        Label("Abspielen", systemImage: "play.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18).padding(.vertical, 8)
+                            .background(Capsule().fill(Theme.accent))
                     }
-                    Button { store.enqueueAll(tracks) } label: {
-                        Label("Hinten anstellen", systemImage: "text.append")
-                    }
+                    .buttonStyle(PressStyle())
+                    ghostButton("Zufällig", "shuffle") { store.playAll(tracks, shuffled: true) }
+                    ghostButton("Hinten anstellen", "text.append") { store.enqueueAll(tracks) }
                 }
+                .padding(.top, 4)
                 .disabled(tracks.isEmpty)
             }
             Spacer()
         }
-        .padding(.top, 12)
+        .padding(.horizontal, Theme.pageInset)
+        .padding(.top, Theme.topRoom + 6)
+        .padding(.bottom, 18)
+    }
+
+    private func ghostButton(_ text: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(text, systemImage: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Capsule().fill(Color.primary.opacity(0.10)))
+                .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        }
+        .buttonStyle(PressStyle())
     }
 }
 
@@ -119,7 +138,11 @@ struct MyPlaylistsView: View {
                         NewPlaylistPrompt.run(store: store)
                     } label: {
                         Label("Neue Playlist", systemImage: "plus")
+                            .font(.system(size: 13, weight: .semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Capsule().fill(Color.primary.opacity(0.10)))
                     }
+                    .buttonStyle(PressStyle())
                 }
                 if store.localPlaylists.isEmpty {
                     ContentUnavailableView {
@@ -129,27 +152,40 @@ struct MyPlaylistsView: View {
                     } actions: {
                         Button("Neue Playlist") { NewPlaylistPrompt.run(store: store) }
                     }
+                    .frame(maxHeight: .infinity)
                 } else {
-                    List(store.localPlaylists) { pl in
-                        NavigationLink(value: LibraryRoute.localPlaylist(pl.name)) {
-                            HStack {
-                                Image(systemName: "music.note.list")
-                                    .foregroundStyle(Theme.accent)
-                                    .frame(width: 28)
-                                Text(pl.name)
-                                Spacer()
-                                Text("\(pl.count) Titel")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(store.localPlaylists) { pl in
+                                NavigationLink(value: LibraryRoute.localPlaylist(pl.name)) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "music.note.list")
+                                            .font(.system(size: 16))
+                                            .foregroundStyle(Theme.accent)
+                                            .frame(width: 44, height: 44)
+                                            .background(Theme.accent.opacity(0.14),
+                                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        Text(pl.name).font(.system(size: 14, weight: .medium))
+                                        Spacer()
+                                        Text("\(pl.count) Titel")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .rowHighlight()
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button(role: .destructive) { store.deletePlaylist(pl.name) } label: {
+                                        Label("Playlist löschen", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
-                        .contextMenu {
-                            Button(role: .destructive) { store.deletePlaylist(pl.name) } label: {
-                                Label("Playlist löschen", systemImage: "trash")
-                            }
-                        }
+                        .padding(.horizontal, Theme.pageInset - 10)
+                        .padding(.bottom, 20)
                     }
-                    .listStyle(.inset)
                 }
             }
         }

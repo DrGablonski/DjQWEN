@@ -1,0 +1,157 @@
+{
+ "fpb": 16,
+ "beats": 4,
+ "size": [
+  448,
+  560
+ ],
+ "anchors": {
+  "floor": 528.91,
+  "head": 103.5
+ },
+ "clips": {
+  "groove": {
+   "kind": "groove",
+   "talk": false,
+   "edges": true
+  },
+  "talk": {
+   "kind": "talk",
+   "talk": true,
+   "edges": true
+  },
+  "mix": {
+   "kind": "groove",
+   "talk": false,
+   "edges": true
+  },
+  "shout": {
+   "kind": "shout",
+   "talk": true,
+   "edges": true
+  },
+  "cheer": {
+   "kind": "hype",
+   "talk": false,
+   "edges": true
+  },
+  "sway": {
+   "kind": "groove",
+   "talk": false,
+   "edges": true
+  },
+  "headbang": {
+   "kind": "hype",
+   "talk": false,
+   "edges": true
+  },
+  "jump": {
+   "kind": "hype",
+   "talk": false,
+   "edges": true
+  }
+ },
+ "desk": {
+  "size": [
+   1024,
+   560
+  ],
+  "regions": {
+   "front": [
+    313.8,
+    445.0,
+    710.2,
+    577.5
+   ],
+   "edges": [
+    122.0,
+    429.8,
+    902.0,
+    594.2
+   ],
+   "jog_L": [
+    278.1,
+    364.6,
+    397.1,
+    405.2
+   ],
+   "pads": [
+    263.2,
+    372.6,
+    760.8,
+    407.6
+   ],
+   "jog_R": [
+    626.9,
+    364.6,
+    745.9,
+    405.2
+   ],
+   "meter_0": [
+    473.6,
+    382.2,
+    478.8,
+    403.6
+   ],
+   "meter_1": [
+    504.1,
+    382.2,
+    507.9,
+    403.6
+   ],
+   "meter_2": [
+    533.5,
+    382.2,
+    538.2,
+    403.6
+   ],
+   "meter_3": [
+    562.6,
+    382.2,
+    568.7,
+    403.6
+   ]
+  }
+ },
+ "stage": {
+  "size": [
+   1120,
+   640
+  ],
+  "oy": 40.0,
+  "regions": {
+   "eq": [
+    210.5,
+    109.5,
+    909.5,
+    344.2
+   ]
+  },
+  "spots": [
+   [
+    110.1,
+    116.2
+   ],
+   [
+    282.1,
+    116.2
+   ],
+   [
+    460.8,
+    116.2
+   ],
+   [
+    659.2,
+    116.2
+   ],
+   [
+    837.9,
+    116.2
+   ],
+   [
+    1009.9,
+    116.2
+   ]
+  ]
+ }
+}

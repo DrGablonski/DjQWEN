@@ -20,26 +20,23 @@ struct HistoryStatsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     PageHeader("Verlauf & Statistik")
                     StatsSection(stats: data.stats)
-                        .padding(.horizontal, 24)
-                    Text("Zuletzt gespielt")
-                        .font(.title2.weight(.semibold))
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, Theme.pageInset)
+                    SectionTitle("Zuletzt gespielt")
+                        .padding(.horizontal, Theme.pageInset)
                     if data.history.isEmpty {
                         Text("Noch nichts gespielt.")
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 24)
+                            .padding(.horizontal, Theme.pageInset)
                     }
                     LazyVStack(spacing: 0) {
                         ForEach(Array(data.history.enumerated()), id: \.offset) { pair in
                             let entry = pair.element
                             TrackRow(track: entry.track, trailing: Self.relative(entry.playedAt))
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 3)
                                 .onTapGesture(count: 2) { store.play(entry.track, when: .now) }
                                 .contextMenu { TrackMenuItems(track: entry.track) }
-                            Divider().padding(.leading, 24)
                         }
                     }
+                    .padding(.horizontal, Theme.pageInset - 10)
                 }
                 .padding(.bottom, 24)
             }
@@ -146,7 +143,7 @@ struct StatsSection: View {
                     ForEach(numbers) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.value)
-                                .font(.title.weight(.bold).monospacedDigit())
+                                .font(.system(size: 30, weight: .medium, design: .serif).monospacedDigit())
                                 .foregroundStyle(Theme.accent)
                             Text(item.id)
                                 .font(.caption)
@@ -154,7 +151,7 @@ struct StatsSection: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+                        .glassSurface()
                     }
                 }
             }
@@ -163,7 +160,7 @@ struct StatsSection: View {
                           alignment: .leading, spacing: 16) {
                     ForEach(rankings) { ranking in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(ranking.id).font(.headline)
+                            Text(ranking.id).display(20)
                             ForEach(ranking.rows) { row in
                                 HStack {
                                     Text("\(row.id + 1).")
@@ -180,7 +177,7 @@ struct StatsSection: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+                        .glassSurface()
                     }
                 }
             }
@@ -226,7 +223,7 @@ struct CacheView: View {
                 if let limit = listing.limitBytes, limit > 0 {
                     ProgressView(value: min(1, Double(listing.totalBytes) / Double(limit)))
                         .tint(Double(listing.totalBytes) / Double(limit) > 0.9 ? Color.orange : Theme.accent)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, Theme.pageInset)
                         .padding(.bottom, 8)
                 }
                 if !store.downloads.isEmpty {
@@ -236,10 +233,15 @@ struct CacheView: View {
                     ContentUnavailableView("Cache ist leer", systemImage: "arrow.down.circle",
                                            description: Text("YouTube-Titel werden beim Abspielen hier dauerhaft gespeichert."))
                 } else {
-                    List(listing.entries) { entry in
-                        CacheRow(entry: entry)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(listing.entries) { entry in
+                                CacheRow(entry: entry)
+                            }
+                        }
+                        .padding(.horizontal, Theme.pageInset - 10)
+                        .padding(.bottom, 20)
                     }
-                    .listStyle(.inset)
                 }
             }
         }
@@ -253,7 +255,7 @@ struct CacheView: View {
 
     private var downloadsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Lädt gerade").font(.headline)
+            SectionTitle("Lädt gerade")
             ForEach(store.downloads.values.sorted { $0.ref < $1.ref }, id: \.ref) { dl in
                 HStack {
                     Text(dl.ref).lineLimit(1).font(.callout)
@@ -265,7 +267,7 @@ struct CacheView: View {
                 }
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, Theme.pageInset)
         .padding(.bottom, 10)
     }
 }
@@ -275,8 +277,8 @@ private struct CacheRow: View {
     let entry: CacheEntry
 
     var body: some View {
-        HStack(spacing: 10) {
-            ArtworkView(ref: entry.ref, fallbackURL: entry.track?.artworkURL ?? "", size: 34, cornerRadius: 5)
+        HStack(spacing: 12) {
+            ArtworkView(ref: entry.ref, fallbackURL: entry.track?.artworkURL ?? "", size: 40, cornerRadius: 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title).lineLimit(1)
                 Text(entry.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -302,7 +304,9 @@ private struct CacheRow: View {
             .foregroundStyle(.secondary)
             .help("Aus dem Cache löschen")
         }
-        .contentShape(Rectangle())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .rowHighlight()
         .contextMenu {
             if let t = entry.track { TrackMenuItems(track: t) }
             Button("Abspielen") { store.play(query: entry.ref, when: .now) }

@@ -13,7 +13,7 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if let t = store.track {
                         Text(t.title)
-                            .font(.headline)
+                            .display(20, weight: .medium)
                             .lineLimit(2)
                         Text(t.artist)
                             .font(.callout)
@@ -54,6 +54,7 @@ struct MenuBarView: View {
             }
             .toggleStyle(.switch)
             .tint(Theme.accent)
+            .font(.system(size: 13, weight: .medium))
 
             HStack {
                 Button {
@@ -71,7 +72,9 @@ struct MenuBarView: View {
             .buttonStyle(.borderless)
 
             HStack {
-                SettingsLink {
+                Button {
+                    showMain(.settings)
+                } label: {
                     Label("Einstellungen …", systemImage: "gearshape")
                 }
                 Spacer()

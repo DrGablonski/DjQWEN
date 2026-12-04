@@ -14,11 +14,17 @@ struct SearchView: View {
     var body: some View {
         @Bindable var store = store
         VStack(spacing: 0) {
+            Text("Suche").display(44)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.pageInset)
+                .padding(.top, Theme.topRoom)
+                .padding(.bottom, 10)
+
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Titel, Künstler, Album – oder YouTube-Link", text: $store.searchText)
                     .textFieldStyle(.plain)
-                    .font(.title3)
+                    .font(.system(size: 16))
                     .focused($fieldFocused)
                     .onSubmit { runSearch(immediately: true) }
                 if searching { ProgressView().controlSize(.small) }
@@ -28,13 +34,17 @@ struct SearchView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(12)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .background(.regularMaterial.opacity(0.7), in: Capsule())
+            .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent.opacity(0.7) : Color.primary.opacity(0.10),
+                                            lineWidth: fieldFocused ? 1.5 : 0.5))
+            .animation(Theme.quick, value: fieldFocused)
+            .padding(.horizontal, Theme.pageInset)
+            .padding(.bottom, 12)
 
             CoreGate { content }
+                .padding(.horizontal, Theme.pageInset - 18)
         }
         .onAppear { fieldFocused = true }
         .onChange(of: store.searchFocusRequest) { fieldFocused = true }
@@ -64,9 +74,8 @@ struct SearchView: View {
                 Button("„\(query)“ jetzt spielen") { store.play(query: query, when: .now) }
             }
         } else {
-            HStack(alignment: .top, spacing: 0) {
+            HStack(alignment: .top, spacing: 6) {
                 ResultColumn(title: "Jellyfin", source: .jellyfin, tracks: results.jellyfin, loading: searching)
-                Divider()
                 ResultColumn(title: "YouTube", source: .youtube, tracks: results.youtube, loading: searching)
             }
         }
@@ -116,31 +125,40 @@ private struct ResultColumn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
+                Text(title).display(24)
                 SourceBadge(source: source)
-                Text(title).font(.headline)
-                Text("\(tracks.count)").foregroundStyle(.secondary)
+                Text("\(tracks.count)").font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer()
                 if tracks.count > 1 {
-                    Button("Alle hinten anstellen") { store.enqueueAll(tracks) }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
+                    Button { store.enqueueAll(tracks) } label: {
+                        Label("Alle anstellen", systemImage: "text.append")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().fill(Color.primary.opacity(0.09)))
+                    }
+                    .buttonStyle(PressStyle())
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             if tracks.isEmpty {
                 Text(loading ? "Suche …" : "Keine Treffer")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(tracks) { track in
-                    TrackRow(track: track)
-                        .onTapGesture(count: 2) { store.play(track, when: .now) }
-                        .contextMenu { TrackMenuItems(track: track) }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(tracks) { track in
+                            TrackRow(track: track)
+                                .onTapGesture(count: 2) { store.play(track, when: .now) }
+                                .contextMenu { TrackMenuItems(track: track) }
+                        }
+                    }
+                    .padding(.bottom, 16)
                 }
-                .listStyle(.inset)
             }
         }
+        .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
