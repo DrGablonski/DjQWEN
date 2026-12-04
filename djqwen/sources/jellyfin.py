@@ -1,4 +1,4 @@
-"""Jellyfin-Musikclient – Hauptquelle von DjQwen (WP2, PLAN.md B1–B6, C1).
+"""Jellyfin-Musikclient – Hauptquelle von DjQwen (WP2).
 
 Schlanker async-Client über die Jellyfin-REST-API (nur aiohttp + stdlib).
 Aufbau:
@@ -47,7 +47,7 @@ TRANSCODE_CONTAINER = "mp3"
 TRANSCODE_BITRATE = 192_000
 
 # Mac-taugliche Audio-Container/Codecs (Direct Play ohne Transcoding):
-# AVFoundation/PyAV-Safe Liste gemäss PLAN.md-Risiko „Jellyfin-Formate“.
+# AVFoundation/PyAV-Safe Liste (Direct Play nur bei Mac-tauglichen Codecs, sonst Transcoding).
 DIRECT_PLAY_CONTAINERS = frozenset({
     "mp3", "aac", "m4a", "mp4", "m4b", "alac", "wav", "wave", "aiff", "aif",
     "flac",
@@ -81,7 +81,7 @@ class JellyfinSettings:
     connect_timeout: float = 5.0
     libraries: tuple[str, ...] = ()     # Bibliotheksnamen; leer = alle
     prefer_direct: bool = False         # True: Direct Stream erzwingen (wie Vorbild)
-    # False: Codec-Check – Mac-tauglich? direct : Transcoding (PLAN B3).
+    # False: Codec-Check – Mac-tauglich? direct : Transcoding.
     report_play: bool = True            # Play-Counts zurueckschreiben (B4)
     transcode_container: str = TRANSCODE_CONTAINER
     transcode_bitrate: int = TRANSCODE_BITRATE
@@ -172,8 +172,8 @@ def _to_track(item: Any, settings: JellyfinSettings | None = None) -> Track | No
 
 
 def _artwork_url(item: dict, settings: JellyfinSettings | None) -> str:
-    """Relativer Pfad auf den eigenen Artwork-Proxy (``/api/v1/artwork/jellyfin:<id>``,
-    REWRITE §4/§5a). Der Proxy holt das Bild mit Auth-Kopf (eigenes Bild, sonst das
+    """Relativer Pfad auf den eigenen Artwork-Proxy (``/api/v1/artwork/jellyfin:<id>``).
+    Der Proxy holt das Bild mit Auth-Kopf (eigenes Bild, sonst das
     des Albums) – so steht der Jellyfin-Schlüssel in keinem Track-JSON, keiner DB-Zeile
     und keinem Event."""
     if not (settings and settings.configured):
@@ -192,7 +192,7 @@ def jellyfin_artwork_path(item_id: str) -> str:
 
 def _browse_dict(item: Any, settings: JellyfinSettings | None = None) -> dict | None:
     """BaseItemDto (Album/Kuenstler/Playlist) -> JSON-foehige Browse-Zeile im
-    API-Format aus docs/REWRITE.md §4: ``{id, name, artist?, year?,
+    API-Format: ``{id, name, artist?, year?,
     artwork_url?, track_count?}``; None ohne Id."""
     if not isinstance(item, dict):
         return None
@@ -446,7 +446,7 @@ class JellyfinClient:
         return self._headers()
 
     def wants_transcode(self, item: dict | None) -> bool:
-        """Codec-Check (PLAN B3): Direct Play nur bei Mac-tauglichen Containern."""
+        """Codec-Check: Direct Play nur bei Mac-tauglichen Containern."""
         if self.settings.prefer_direct:
             return False
         if not item:
@@ -498,7 +498,7 @@ class JellyfinSource:
     async def materialize(self, track: Track,
                           progress=None) -> Playable:
         """Direct-Stream-URL, oder Transcoding-URL wenn der Original-Codec
-        dem Mac nicht zuzumuten ist (PLAN B3). Kein Download: ``is_local``
+        dem Mac nicht zuzumuten ist. Kein Download: ``is_local``
         ist immer False, die Engine öffnet die URL selbst (PyAV/Range)."""
         if track.ref.source is not SourceKind.JELLYFIN:
             raise MediaError(f"Kein Jellyfin-Titel: {track.ref}")
@@ -541,7 +541,7 @@ class JellyfinSource:
 
 # ------------------------------------------------------------------- Library
 class JellyfinLibrary:
-    """Browse-Endpunkte aus docs/REWRITE.md §4 und Play-Reporting (B4).
+    """Browse-Endpunkte der API und Play-Reporting (B4).
 
     Rueckgabeformate: Kuenstler/Alben/Playlists als JSON-foehige Dicts
     ``{id, name, artist?, year?, artwork_url?, track_count?}``, alle
@@ -558,7 +558,7 @@ class JellyfinLibrary:
 
     # --------------------------------------------------------------- browse
     # Kuenstler/Alben/Playlists liefern JSON-foehige Dicts im API-Format
-    # (docs/REWRITE.md §4: {id, name, artist?, year?, artwork_url?,
+    # ({id, name, artist?, year?, artwork_url?,
     # track_count?}); Alle Titel-Listen sind model.Track-Objekte.
 
     async def artists(self, limit: int = 100, offset: int = 0) -> list[dict]:

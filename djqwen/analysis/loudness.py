@@ -1,4 +1,4 @@
-"""Schnelle Lautheits-Schaetzung (LUFS) fuer PCM – fuer Lautheitsangleichung (PLAN A7).
+"""Schnelle Lautheits-Schaetzung (LUFS) fuer PCM – fuer Lautheitsangleichung.
 
 ITU-R BS.1770-K-Gewichtung (zwei Biquads) wird im Frequenzbereich auf jedes
 Lautheits-Block (400 ms) angewendet – reines numpy, ohne scipy. Die Phase ist fuer

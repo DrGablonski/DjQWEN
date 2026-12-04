@@ -4,7 +4,7 @@ Eine Datei (Standardort setzt WP5, z. B. ``~/Library/Application Support/
 DjQwen/library.db``), mehrere Tabellen: ``tracks`` (bekannte Titel, damit
 Suchtreffer auch offline UI-Metadaten haben), ``cache_entries``, ``plays``,
 ``playlists``/``playlist_tracks``, ``settings`` und ``queue_state``. Kein
-Multi-User-Schema – DjQwen ist eine persönliche Mac-App (REWRITE §1).
+Multi-User-Schema – DjQwen ist eine persönliche Mac-App.
 
 Wandern: ``MIGRATIONS`` ist eine geordnete Liste von SQL-Skripten (oder
 Python-Funktionen ``fn(conn)`` fuer Datenbereinigungen); die

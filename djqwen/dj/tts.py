@@ -1,6 +1,6 @@
 """Piper-TTS: Text -> ``VoiceClip`` (48 kHz Stereo float32). Rueckgabe immer ``None``
 statt Exception, wenn keine Stimme da ist – die DJ-Logik darf niemals still werden oder
-abstuerzen (REWRITE §6, PLAN Prinzip 3).
+abstuerzen.
 
 Backend-Kette (WP3-Reihenfolge): Python-Paket ``piper`` -> Binary ``piper`` im PATH ->
 keine Stimme. Piper liefert mono int16 mit nativer Samplerate; ``_to_stereo48k_f32``
@@ -38,7 +38,7 @@ _NOISE = re.compile(
     r"\s*[\(\[][^\)\]]*(official|video|lyric|audio|visuali[sz]er|hd|4k|remaster|clip|mv)[^\)\]]*[\)\]]",
     re.IGNORECASE)
 
-# Standard-Aussprache: der DJ heisst geschrieben "DjQwen", gesprochen "DJ Kwen" (PLAN D4).
+# Standard-Aussprache: der DJ heisst geschrieben "DjQwen", gesprochen "DJ Kwen".
 DEFAULT_SAY_AS = {
     "DjQwen": "DJ Kwen",
     "DJQwen": "DJ Kwen",

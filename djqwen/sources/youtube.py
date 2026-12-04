@@ -4,11 +4,11 @@ Alle yt-dlp-Aufrufe sind blockierend und laufen per ``asyncio.to_thread``;
 das Modul selbst ist vollständig async. Downloads sind dauerhaft: sie gehen
 direkt in den Dauer-Cache (C2/C3), dessen Index über das kleine ``CachePort``
 -Protokoll injiziert wird – kein Import aus ``djqwen.library`` (Schichtenregel
-docs/REWRITE.md §2), WP5 verkabelt beide bei der Assembly.
+tests/test_contracts.py), WP5 verkabelt beide bei der Assembly.
 
 Kernpunkte aus dem Vorbild (legacy/djqwen/ytdl.py), portiert und verbessert:
   * Player-Client-Wahl und Cookie-Datei gegen Bot-Walls (C4),
-  * Dauer-Limit ``max_song_seconds`` gegen Long-Sets (PLAN §9 „Song-Länge“),
+  * Dauer-Limit ``max_song_seconds`` gegen Long-Sets,
   * Match-Scoring: offizielle Audio/Topic-Kanäle hoch, Live/Cover/Nightcore
     runter (``sources.match``),
   * nur Audio in m4a/opus (C7) mit ID3-/Cover-Tags, soweit yt-dlp ohne
@@ -56,9 +56,9 @@ class CachePort(Protocol):
 
 @dataclass(slots=True)
 class YouTubeSettings:
-    """Suche und Download mit Defaults; Env liest nur WP5 (REWRITE §2)."""
+    """Suche und Download mit Defaults; Env liest nur WP5."""
     search_limit: int = 10              # Treffer pro Suchanfrage bei yt-dlp
-    max_song_seconds: int = 600         # 0 = kein Limit (PLAN §9)
+    max_song_seconds: int = 600         # 0 = kein Limit
     player_client: str = ""             # z. B. "tv" / "android", falls YouTube zickt
     cookies_file: str = ""              # Netscape-Cookies gegen Bot-Walls (C4)
     audio_format: str = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best"
@@ -150,7 +150,7 @@ class YouTubeSource:
         duration = float(entry.get("duration") or 0)
         limit = self.settings.max_song_seconds
         if limit > 0 and duration > limit:
-            return None  # Long-Sets/Radiomitschnitte taugen nicht als Song (PLAN §9)
+            return None  # Long-Sets/Radiomitschnitte taugen nicht als Song
         title = str(entry.get("title") or vid)
         channel = str(entry.get("channel") or entry.get("uploader") or "")
         artist, clean_title = split_artist_title(title, channel)

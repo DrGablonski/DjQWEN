@@ -87,7 +87,7 @@ struct DjQwenE2E {
         }
 
         func jellyfinTrack(_ title: String) async throws -> Track {
-            // SearchResults der App kennt nur jellyfin/youtube (API-Vertrag docs/REWRITE.md §4) –
+            // SearchResults der App kennt nur jellyfin/youtube (API-Vertrag) –
             // die Schritte nutzen deshalb die Titel des Fake-Jellyfin.
             let r = try await api.search(title, source: "jellyfin")
             guard let t = r.jellyfin.first(where: { $0.title == title }) else {

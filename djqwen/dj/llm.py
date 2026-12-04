@@ -1,6 +1,6 @@
 """OpenAI-kompatibler LLM-Client (``/chat/completions``) mit Tools, Retry und Health.
 
-Ein Client, mehrere Profile (PLAN D1): jedes Profil ist eine DJ-Persona mit eigener
+Ein Client, mehrere Profile: jedes Profil ist eine DJ-Persona mit eigener
 ``base_url``/``model``/``api_key``/Persona-Prompt. Rein asyncio + aiohttp, damit alles
 im Eventloop der App laeuft. Secrets (api_key) werden NIE geloggt.
 
@@ -30,7 +30,7 @@ ToolHandler = Callable[[dict[str, Any]], Awaitable[Any]]
 
 @dataclass(slots=True)
 class LlmProfile:
-    """Ein verbindbares Modell inkl. DJ-Persona (PLAN D1/D8)."""
+    """Ein verbindbares Modell inkl. DJ-Persona."""
 
     name: str
     base_url: str                       # z. B. "http://127.0.0.1:11434/v1" oder Cloud
@@ -46,7 +46,7 @@ class LlmProfile:
 
 @dataclass(slots=True)
 class LlmSettings:
-    """Timeout/Retry/Tool-Grenzen; nur WP5 fuellt sie aus Config/Env (REWRITE §2)."""
+    """Timeout/Retry/Tool-Grenzen; nur WP5 fuellt sie aus Config/Env."""
 
     timeout_s: float = 12.0
     max_retries: int = 2                # zusaetzliche Versuche nach Fehler
@@ -274,7 +274,7 @@ class LlmClient:
         return await self.complete(messages, profile=profile)
 
     async def check(self, *, profile: str = "") -> LlmHealth:
-        """Leichter Self-Test (PLAN G2): kurze Nachricht, keine Tools."""
+        """Leichter Self-Test: kurze Nachricht, keine Tools."""
         if not self.available:
             self.health = LlmHealth(ok=False, detail="kein Profil", checked_at=time.time())
             return self.health

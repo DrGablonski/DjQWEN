@@ -1,13 +1,13 @@
-"""„Frag DjQwen“ (PLAN D3): Freitext -> LLM mit Tools ->Player-Befehle + verbale Antwort.
+"""„Frag DjQwen“: Freitext -> LLM mit Tools ->Player-Befehle + verbale Antwort.
 
 Der Chat-Text geht an das LLM, dem Tools (function calls) angeboten werden:
 ``search``, ``play`` (now/next/end), ``queue_clear``, ``skip``, ``pause``, ``resume``,
 ``volume``, ``dj_mode``, ``now_playing``, ``history``, ``sleep_timer``. Jedes Tool fuehrt
 einen Befehl ueber das injizierte ``PlayerCommands``-Protokoll aus und notiert eine
-Aktion. Ergebnis: ``{"reply": str, "actions": [...]}`` (REWRITE §4 ``/dj/ask``).
+Aktion. Ergebnis: ``{"reply": str, "actions": [...]}``(``/dj/ask``).
 
 Ohne LLM greift ein schlanker **Regel-Parser** fuer die haeufigsten deutschen Befehle,
-damit die App auch ohne Cloud steuerbar bleibt (PLAN Prinzip 3).
+damit die App auch ohne Cloud steuerbar bleibt.
 """
 
 from __future__ import annotations

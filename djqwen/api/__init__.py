@@ -1,4 +1,4 @@
-"""HTTP/WS-API v1 (docs/REWRITE.md §4, macapp/README.md „Annahmen über den Kern“).
+"""HTTP/WS-API v1 (Routentabelle: tests/test_contracts.py; Client: macapp APIClient.swift).
 
 ``create_app(core, token=..., insecure=...)`` baut die aiohttp-Anwendung:
 

@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 
 SECRET_FIELDS = frozenset({"token", "jellyfin_api_key", "llm_api_key"})
 
-# Laufzeit-Einstellungen (README-Annahme 10): nicht geheim, per API aenderbar, in der DB.
+# Laufzeit-Einstellungen: nicht geheim, per API aenderbar, in der DB.
 RUNTIME_KEYS: dict[str, type] = {
     "moderation_enabled": bool,
     "moderation_every": int,

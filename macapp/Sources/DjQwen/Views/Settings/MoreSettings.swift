@@ -132,7 +132,7 @@ struct LLMSettings: View {
 
 // MARK: - DJ (serverseitige Einstellungen ueber GET/PATCH /settings)
 
-/// Schluessel in `/settings` (Annahme, siehe README): moderation_enabled (bool),
+/// Schluessel in `/settings` (Kern: djqwen/config.py RUNTIME_KEYS): moderation_enabled (bool),
 /// moderation_every (int, Ansage alle N Uebergaenge), crossfade_seconds (number),
 /// cache_limit_bytes (int).
 enum ServerSettingKey {

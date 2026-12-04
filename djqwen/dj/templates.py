@@ -1,4 +1,4 @@
-"""Template-Texte fuer den Notpfad (PLAN Prinzip 3, D2): wenn das LLM aus oder zu
+"""Template-Texte fuer den Notpfad (LLM-Ausfall darf nie Stille bedeuten): wenn das LLM aus oder zu
 langsam ist, moderiert der DJ mit zusammengesetzten Bausteinen weiter – nie still.
 
 Portiert und verschlankt aus ``legacy/djqwen/moderation.py`` (kein Matrix-/Wunsch-
@@ -80,7 +80,7 @@ DIREKT = [
     "Alles klar, {next} kommt sofort.",
 ]
 
-# Zurufe mitten im Song (PLAN D6) – kurz, fuer Drop/Build/Break.
+# Zurufe mitten im Song – kurz, fuer Drop/Build/Break.
 ZURUF = [
     "Haende hoch!", "Lauter!", "Geht ab hier!", "Ich liebe diesen Track!",
     "Wer tanzt mit?", "Was fuer eine Stimmung!", "Alle zusammen jetzt!",
@@ -183,7 +183,7 @@ class TemplateModerator:
         return " ".join(p.format(**v) for p in parts)
 
     def shout(self, current: tuple[str, str], *, mood: dict | None = None) -> str:
-        """Kurzer Zuruf bei Drop/Build/Break (PLAN D6); `mood` = Beat-Zusammenfassung."""
+        """Kurzer Zuruf bei Drop/Build/Break; `mood` = Beat-Zusammenfassung."""
         mood = mood or {}
         v = self._vars(("", ""), current, mood)
         section = mood.get("section", "groove")

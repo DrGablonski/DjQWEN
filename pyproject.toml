@@ -38,8 +38,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
-# Regeln, die frueher nur als Prosa in docs/REWRITE.md §2/§6 standen, jetzt erzwungen
-# (ci/run.sh py-lint). Paketgrenzen und API-Vertrag: tests/test_contracts.py.
+# Projektregeln als Lint (ci/run.sh py-lint). Paketgrenzen und API-Vertrag: tests/test_contracts.py.
 [tool.ruff]
 target-version = "py312"
 extend-exclude = ["legacy"]

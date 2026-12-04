@@ -12,7 +12,7 @@ Der ``Resolver`` ist der einzige Ort, der weiß, *woher* ein Titel kommt:
   war ein Legacy-Ärgernis).
 
 Der Dauer-Cache wird als strukturelles ``CachePort`` (sources/youtube.py)
-injiziert, nie als Import von ``djqwen.library`` (REWRITE §2). Alle
+injiziert, nie als Import von ``djqwen.library`` (tests/test_contracts.py). Alle
 Blocker-Arbeit liegt in den Quellen selbst.
 """
 
@@ -58,8 +58,8 @@ class Resolver(Materializer):
                  settings: ResolverSettings | None = None,
                  progress: Callable[..., None] | None = None) -> None:
         """``progress(ref, fraction, state, error)`` – optionaler
-        Download-Fortschritt im Format des ``download``-Events
-        (docs/REWRITE.md §5): ``ref`` = TrackRef-String, ``fraction`` 0..1,
+        Download-Fortschritt im Format des ``download``-Events:
+        ``ref`` = TrackRef-String, ``fraction`` 0..1,
         ``state`` = "running" | "done" | "error", ``error`` = Meldung oder
         None. Der Callback kann aus einem Thread kommen (yt-dlp); WP5 hopst
         damit in den Loop. Wird ein Aufrufer mit nur zwei Argumenten

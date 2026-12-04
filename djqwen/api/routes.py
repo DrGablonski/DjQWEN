@@ -1,4 +1,4 @@
-"""REST-Endpunkte unter ``/api/v1`` (docs/REWRITE.md §4 + macapp/README.md Annahmen 4–15)."""
+"""REST-Endpunkte unter ``/api/v1`` (Routentabelle: tests/test_contracts.py)."""
 
 from __future__ import annotations
 

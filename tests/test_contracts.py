@@ -1,4 +1,4 @@
-"""Vertraege, die frueher nur als Prosa in docs/REWRITE.md / macapp/README.md standen.
+"""Vertraege zwischen Paketen, Kern und App, die sonst nur als Prosa existierten.
 
 Schlaegt hier etwas fehl, ist das meist eine *bewusste* Vertragsaenderung: dann den Test
 anpassen **und** die Gegenseite (Swift-App, ci/swift-e2e, ci/e2e) mitziehen.

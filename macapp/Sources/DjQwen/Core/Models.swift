@@ -1,6 +1,6 @@
 import Foundation
 
-// Codable-Modelle nach docs/REWRITE.md §5 und djqwen/model.py (`to_json`).
+// Codable-Modelle nach djqwen/model.py (`to_json`) und den Kern-Antworten (ci/swift-e2e prueft das Dekodieren).
 // Alle Decoder sind TOLERANT: unbekannte Felder werden ignoriert, fehlende
 // bekommen Defaults – der Kern wird parallel gebaut und darf Felder ergaenzen.
 

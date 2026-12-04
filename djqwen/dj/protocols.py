@@ -39,7 +39,7 @@ class HistoryView(Protocol):
 
 @runtime_checkable
 class StatsView(Protocol):
-    """Aggregierte Hoerstatistik fuer DJ-Gedaechtnis (PLAN D7) und Moderation."""
+    """Aggregierte Hoerstatistik fuer DJ-Gedaechtnis und Moderation."""
 
     def artist_plays(self, artist: str) -> int:
         """Wie oft dieser Interpret schon lief."""
@@ -73,7 +73,7 @@ class PlayerCommands(Protocol):
     async def toggle(self) -> None: ...
 
     async def set_volume(self, percent: float) -> None:
-        """0..300 (REWRITE §3)."""
+        """0..300."""
         ...
 
     async def volume_step(self, delta: float) -> None:

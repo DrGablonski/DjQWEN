@@ -3,7 +3,7 @@
 Diese Datei ist der VERTRAG des Rewrites. Arbeitspakete duerfen sie nur
 erweitern (neue optionale Felder, neue Typen), nie bestehende Felder umbenennen
 oder Semantik aendern – andere Pakete werden parallel dagegen gebaut.
-Siehe docs/REWRITE.md.
+Geprueft in tests/test_contracts.py.
 """
 
 from __future__ import annotations
@@ -152,7 +152,7 @@ class Event:
         return {"type": self.type, "data": self.data, "ts": self.ts}
 
 
-# Vollstaendige Liste – Datenformate stehen in docs/REWRITE.md §5.
+# Vollstaendige Liste der Ereignistypen.
 EVENT_TYPES = frozenset({
     "state",            # Vollzustand (bei Verbindung + bei jeder Zustandsaenderung)
     "position",         # {position, duration} – 1 Hz, UI interpoliert

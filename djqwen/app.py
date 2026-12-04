@@ -1,4 +1,4 @@
-"""Core: baut alle Pakete zu einem lauffaehigen Kern zusammen (WP5, docs/REWRITE.md §3).
+"""Core: baut alle Pakete zu einem lauffaehigen Kern zusammen (WP5).
 
     core = Core(Config.load())
     await core.start()

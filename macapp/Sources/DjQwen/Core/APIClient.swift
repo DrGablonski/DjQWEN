@@ -41,7 +41,7 @@ enum APIError: LocalizedError {
     }
 }
 
-/// HTTP-Client fuer die API v1 (docs/REWRITE.md §4). Zustandslos, Sendable.
+/// HTTP-Client fuer die API v1 (Routen: tests/test_contracts.py). Zustandslos, Sendable.
 struct APIClient: Sendable {
     let endpoint: CoreEndpoint
     private let session: URLSession
