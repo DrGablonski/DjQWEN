@@ -147,7 +147,7 @@ def test_swift_client_ruft_nur_existierende_routen():
 
 # --------------------------------------------------------------------------- CI
 def test_forgejo_workflow_ohne_pull_request_trigger():
-    """Der Runner laeuft im Host-Modus als root: kein Code aus Forks (ci/runner/README.md)."""
+    """Der Runner laeuft im Host-Modus als root: kein Code aus Forks."""
     text = (ROOT / ".forgejo" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
     assert "pull_request" not in code

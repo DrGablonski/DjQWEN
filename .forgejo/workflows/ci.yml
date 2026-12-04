@@ -1,5 +1,5 @@
 # Volle CI (Python, E2E, Mac-Compile-Check, Swift-E2E) auf dem selbst gehosteten Runner
-# mit Label `xtool` (Host-Modus, siehe ci/runner/README.md). Einziger Schritt: ci/run.sh.
+# mit Label `xtool` (Host-Modus, Dienst forgejo-runner unter /root/ci-runner). Einziger Schritt: ci/run.sh.
 #
 # Bewusst KEIN pull_request-Trigger: der Runner laeuft ohne Container direkt auf dem Host –
 # fremder Code aus Forks darf dort nicht laufen. PRs aus Branches dieses Repos werden ueber
