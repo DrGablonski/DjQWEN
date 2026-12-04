@@ -1,0 +1,18 @@
+[Unit]
+Description=Forgejo Actions Runner (DjQwen, Label xtool, Host-Modus)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/ci-runner
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=HOME=/root
+ExecStart=/root/ci-runner/forgejo-runner daemon -c /root/ci-runner/config.yml
+Restart=on-failure
+RestartSec=10
+# Swift-Builds sind speicherhungrig: Runner niedriger priorisieren als interaktive Arbeit
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

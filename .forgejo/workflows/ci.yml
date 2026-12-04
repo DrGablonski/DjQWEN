@@ -1,0 +1,45 @@
+# Volle CI (Python, E2E, Mac-Compile-Check, Swift-E2E) auf dem selbst gehosteten Runner
+# mit Label `xtool` (Host-Modus, siehe ci/runner/README.md). Einziger Schritt: ci/run.sh.
+#
+# Bewusst KEIN pull_request-Trigger: der Runner laeuft ohne Container direkt auf dem Host –
+# fremder Code aus Forks darf dort nicht laufen. PRs aus Branches dieses Repos werden ueber
+# den push-Trigger des Branches gebaut.
+name: ci
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Mac-App zusaetzlich im Release-Modus bauen'
+        type: boolean
+        default: false
+
+concurrency:
+  group: djqwen-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: xtool
+    timeout-minutes: 90
+    env:
+      # venv + Swift-Builds ueberleben den pro Job frischen Checkout (inkrementelle Builds)
+      DJQWEN_CI_CACHE: /root/ci-runner/cache
+      DJQWEN_CI_OUT: /root/ci-runner/logs/latest
+    steps:
+      # Host-Modus ohne Node.js: Checkout per git statt actions/checkout.
+      - name: Checkout
+        run: |
+          git init -q .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git" 2>/dev/null \
+            || git remote set-url origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" \
+            fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q --force FETCH_HEAD
+          git clean -qffdx
+          git log -1 --oneline
+      - name: ci/run.sh
+        run: |
+          if [ "${{ inputs.release }}" = "true" ]; then ci/run.sh --release; else ci/run.sh; fi

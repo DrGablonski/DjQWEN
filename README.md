@@ -34,6 +34,16 @@ uv venv --python 3.12 && uv pip install -e ".[dev]"
 
 Optional: `uv pip install -e ".[voice]"` für eine eigene Piper-Installation.
 
+## CI
+
+```bash
+ci/run.sh                    # alles: Python-Unit, E2E gegen echten Kern, Mac-Compile-Check, Swift-E2E
+ci/run.sh py-unit py-e2e     # nur Python
+```
+
+Läuft bei jedem Push auf Forgejo (selbst gehosteter Runner, Label `xtool`), auf GitHub nur die
+Python-Stufen. Details, Stufen und Runner-Einrichtung: [ci/README.md](ci/README.md).
+
 ## Starten
 
 Normalerweise startet die Mac-App den Kern selbst (`python -m djqwen serve --port <p>`, Token und
