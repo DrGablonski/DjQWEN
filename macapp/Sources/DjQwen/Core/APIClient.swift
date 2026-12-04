@@ -1,5 +1,11 @@
+#if canImport(AppKit)
 import AppKit
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+// Nur unter Linux (CI: ci/swift-e2e kompiliert diese Datei mit) – dort liegt URLSession hier.
+import FoundationNetworking
+#endif
 
 /// Adresse + Token des laufenden Kerns.
 struct CoreEndpoint: Sendable, Equatable {
@@ -281,6 +287,7 @@ struct APIClient: Sendable {
 
     // MARK: Artwork
 
+    #if canImport(AppKit)   // NSImage gibt es nur am Mac; der Linux-CI-Build laesst das weg.
     func artwork(ref: String, size: Int) async throws -> NSImage {
         let req = try makeRequest("GET", "/artwork/\(Self.segment(ref))",
                                   query: [URLQueryItem(name: "size", value: String(size))])
@@ -288,4 +295,5 @@ struct APIClient: Sendable {
         guard let img = NSImage(data: data) else { throw APIError.decoding("Kein Bild") }
         return img
     }
+    #endif
 }

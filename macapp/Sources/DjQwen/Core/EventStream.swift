@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(FoundationNetworking)
+// Nur unter Linux (CI: ci/swift-e2e kompiliert diese Datei mit) – dort liegt URLSession hier.
+import FoundationNetworking
+#endif
 
 /// Ein dekodiertes Kern-Ereignis (`Event.to_json()` = {type, data, ts}).
 enum CoreEvent: Sendable {
