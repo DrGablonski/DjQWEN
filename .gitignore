@@ -8,3 +8,5 @@ build/
 .DS_Store
 macapp/.build/
 macapp/build/
+ci/.out/
+ci/swift-e2e/.build/
