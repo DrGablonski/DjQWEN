@@ -75,4 +75,4 @@ async def close_all(app: web.Application) -> None:
         try:
             await ws.close(code=1001, message=b"Kern beendet")
         except Exception:  # noqa: BLE001
-            pass
+            log.debug("WebSocket beim Beenden nicht sauber geschlossen", exc_info=True)

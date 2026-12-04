@@ -1,10 +1,8 @@
 """LlmClient gegen einen echten aiohttp-Testserver (offline, kein Netz)."""
 
-import asyncio
 import socket
 
 import aiohttp
-import pytest
 from aiohttp import web
 
 from djqwen.dj.llm import LlmClient, LlmProfile, LlmSettings

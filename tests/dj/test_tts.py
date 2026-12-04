@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("av")   # _to_stereo48k_f32 braucht PyAV
 
-from djqwen.model import SAMPLE_RATE, VoiceClip
+from djqwen.model import VoiceClip
 from djqwen.dj import tts as tts_mod
 from djqwen.dj.tts import PiperTts, TtsSettings, spoken_text
 

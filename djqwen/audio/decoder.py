@@ -118,7 +118,7 @@ class Decoder:
         try:
             self._container.close()
         except Exception:  # noqa: BLE001
-            pass
+            log.debug("Container beim Neu-Oeffnen nicht schliessbar", exc_info=True)
         # gleiche Optionen/Timeouts wie beim ersten Oeffnen (Auth-Koepfe, kein ewiges Haengen)
         try:
             self._container = av.open(self.location, options=self._options,

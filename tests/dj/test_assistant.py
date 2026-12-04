@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
 
-from djqwen.dj.assistant import Assistant, AssistantSettings
+from djqwen.dj.assistant import Assistant
 from djqwen.dj.llm import LlmReply
 from djqwen.model import SourceKind, Track, TrackRef
 

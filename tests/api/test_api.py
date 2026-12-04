@@ -44,6 +44,21 @@ async def test_browser_origin_und_fremder_host_abgelehnt(harness):
     assert r.status == 403 and (await r.json())["code"] == "host_forbidden"
 
 
+async def test_zahlen_muessen_endlich_sein(harness):
+    for raw in ('{"volume": NaN}', '{"volume": Infinity}', '{"position": -Infinity}'):
+        path = "/player/seek" if "position" in raw else "/player/volume"
+        r = await harness.req("POST", path, data=raw,
+                              headers={"Content-Type": "application/json"})
+        body = await r.json()
+        assert r.status == 400 and body["code"] == "bad_request" and body["error"], raw
+
+
+async def test_unbekannte_route_liefert_fehlerobjekt(harness):
+    r = await harness.req("GET", "/gibtsnicht")
+    body = await r.json()
+    assert r.status == 404 and set(body) >= {"error", "code"}
+
+
 async def test_websocket_auth_und_erstes_state(harness):
     c = harness.client
     r = await c.get("/api/v1/events")

@@ -8,6 +8,7 @@
 #
 # Stufen:
 #   setup       eigenes .venv im Checkout (uv) + `pip install -e .[dev]`
+#   py-lint     ruff (Regeln in pyproject.toml: Env nur in config.py, keine stillen Fehler …)
 #   py-unit     pytest tests/  (offline)
 #   py-e2e      echter `djqwen serve --insecure --no-audio` + HTTP/WS-Ablaeufe (ci/e2e)
 #   mac-build   Mac-App gegen das macOS-SDK kompilieren (xtool, nur Compile-Check)
@@ -56,13 +57,13 @@ for arg in "$@"; do
         --release) RELEASE=1 ;;
         --fail-fast) FAIL_FAST=1 ;;
         -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
-        setup|py-unit|py-e2e|mac-build|swift-e2e) STAGES+=("$arg") ;;
+        setup|py-lint|py-unit|py-e2e|mac-build|swift-e2e) STAGES+=("$arg") ;;
         *) echo "Unbekannte Stufe/Option: $arg" >&2; exit 2 ;;
     esac
 done
-[ ${#STAGES[@]} -eq 0 ] && STAGES=(setup py-unit py-e2e mac-build swift-e2e)
+[ ${#STAGES[@]} -eq 0 ] && STAGES=(setup py-lint py-unit py-e2e mac-build swift-e2e)
 # Python-Stufen brauchen das venv: setup immer vorne anstellen, wenn es fehlt
-if [[ " ${STAGES[*]} " =~ \ (py-unit|py-e2e|swift-e2e)\  ]] && [[ ! " ${STAGES[*]} " =~ " setup " ]]; then
+if [[ " ${STAGES[*]} " =~ \ (py-lint|py-unit|py-e2e|swift-e2e)\  ]] && [[ ! " ${STAGES[*]} " =~ " setup " ]]; then
     STAGES=(setup "${STAGES[@]}")
 fi
 
@@ -111,6 +112,10 @@ path = os.path.realpath(djqwen.__file__)
 print(f"djqwen aus {path}")
 sys.exit(0 if path.startswith(root + os.sep) else "djqwen kommt nicht aus diesem Checkout!")
 EOF
+}
+
+stage_py_lint() {
+    "$VENV/bin/ruff" check djqwen tests ci
 }
 
 stage_py_unit() {

@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from djqwen.model import MediaError, Playable, SourceKind, Track, TrackRef
-from djqwen.sources.resolver import Resolver, ResolverSettings
+from djqwen.sources.resolver import Resolver
 
 
 def track(kind: SourceKind, ident: str, title: str = "Get Lucky",

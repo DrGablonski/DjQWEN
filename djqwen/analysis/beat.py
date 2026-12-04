@@ -183,7 +183,7 @@ class BeatAnalyzer:
 
     def _gaps(self) -> list[float]:
         ks = self.kicks
-        return [b - a for a, b in zip(ks, ks[1:]) if KICK_MIN_GAP <= b - a <= KICK_MAX_GAP]
+        return [b - a for a, b in zip(ks, ks[1:], strict=False) if KICK_MIN_GAP <= b - a <= KICK_MAX_GAP]
 
     def _current_gap_bpm(self) -> float:
         """Gefaltetes Tempo aus den letzten Kick-Luecken (0, wenn zu wenig Belege)."""

@@ -77,7 +77,6 @@ class Assistant:
 
     # ---------------------------------------------------------------- LLM-Pfad
     def _tools(self) -> dict[str, ToolSpec]:
-        s = self.settings
         obj_str = {"type": "object"}
         return {
             "search": ToolSpec(

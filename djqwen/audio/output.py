@@ -187,7 +187,7 @@ class SoundDeviceOutput:
             try:
                 stream.close(ignore_errors=True)
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("Audio-Stream nicht sauber geschlossen", exc_info=True)
         if self._fallback is None and self._pull is not None:
             self._fallback = NullOutput(speed=1.0)
             self._fallback.start(self._pull)

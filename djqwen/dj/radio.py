@@ -115,7 +115,7 @@ class RadioProvider:
                     if artist:
                         await _collect(self.search, self.settings.search_weight * 0.7, artist)
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("Top-Interpreten fuer die Saat nicht verfuegbar", exc_info=True)
         return list(out.values())
 
     # ---------------------------------------------------------------- Scoring
@@ -147,7 +147,7 @@ class RadioProvider:
         try:
             s -= self.settings.skip_penalty * float(self.history.skip_rate(str(cand.ref)))
         except Exception:  # noqa: BLE001 – Methode optional/unbekannt
-            pass
+            log.debug("Skip-Rate nicht verfuegbar", exc_info=True)
         # Glatter Verlauf: BPM-/Energie-Abstand zur Saat.
         if seed is not None:
             sb, cb = _extra_num(seed, "bpm"), _extra_num(cand, "bpm")
@@ -162,7 +162,7 @@ class RadioProvider:
                 s += min(1.0, float(self.stats.artist_plays(cand.artist)) * 0.1) * \
                     self.settings.favorite_bonus * 5
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("Interpreten-Statistik nicht verfuegbar", exc_info=True)
         return s
 
     # ---------------------------------------------------------------- Oeffentlich

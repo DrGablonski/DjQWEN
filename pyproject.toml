@@ -18,7 +18,7 @@ dependencies = [
 voice = ["piper-tts>=1.3,<2"]
 # macOS-Integration (A4 Now Playing/Media-Tasten, M1)
 mac = ["pyobjc-framework-MediaToolbox>=10", "pyobjc-framework-AVFoundation>=10"]
-dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff==0.14.0"]
 
 [project.scripts]
 djqwen = "djqwen.__main__:main"
@@ -37,3 +37,24 @@ djqwen = ["baer_assets/*", "baer_assets/*/*"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+# Regeln, die frueher nur als Prosa in docs/REWRITE.md §2/§6 standen, jetzt erzwungen
+# (ci/run.sh py-lint). Paketgrenzen und API-Vertrag: tests/test_contracts.py.
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["legacy"]
+
+[tool.ruff.lint]
+select = ["E9", "F", "B", "BLE", "S110", "TID251"]
+ignore = ["B008", "B010", "B023"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Nur config.py (WP5) liest die Umgebung und baut daraus die Settings der Pakete.
+"os.environ".msg = "Umgebung nur in djqwen/config.py lesen; Pakete bekommen Settings-Dataclasses."
+"os.getenv".msg = "Umgebung nur in djqwen/config.py lesen; Pakete bekommen Settings-Dataclasses."
+
+[tool.ruff.lint.per-file-ignores]
+"djqwen/config.py" = ["TID251"]
+"djqwen/__main__.py" = ["TID251"]
+"tests/**" = ["TID251", "BLE", "S110", "B"]
+"ci/**" = ["TID251", "BLE", "S110", "B"]

@@ -108,7 +108,7 @@ class YouTubeSource:
             from yt_dlp.networking.impersonate import ImpersonateTarget
             opts["impersonate"] = ImpersonateTarget("chrome")
         except Exception:  # noqa: BLE001
-            pass
+            log.debug("curl_cffi/Impersonation nicht verfuegbar", exc_info=True)
         if s.cookies_file:
             opts["cookiefile"] = s.cookies_file
         if s.player_client:
@@ -381,7 +381,7 @@ def _make_progress_hook(progress: Callable[[float], None]) -> Callable[[dict], N
                     progress(min(1.0, done / total))
             elif status == "finished":
                 progress(1.0)
-        except Exception:  # Callback-Fehler darf den Download nicht kippen
+        except Exception:  # noqa: BLE001 – Callback-Fehler darf den Download nicht kippen
             log.debug("Fortschritts-Callback fehlgeschlagen", exc_info=True)
     return hook
 

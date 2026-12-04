@@ -65,3 +65,17 @@ def test_python_m_djqwen_diag(tmp_path):
     assert "DjQwen-Diagnose" in out.stdout
     assert "[OK  ] av" in out.stdout and "daten" in out.stdout
     assert "geheim-jf" not in out.stdout + out.stderr
+
+
+def test_cli_begrenzt_blas_threads():
+    """Ohne das verbrennt numpy/OpenBLAS auf Mehrkernrechnern dauerhaft CPU (Spin-Wait)."""
+    import os
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")}
+    out = subprocess.run(
+        [sys.executable, "-c", "import os, djqwen.__main__; "
+         "print(os.environ['OPENBLAS_NUM_THREADS'], os.environ['OMP_NUM_THREADS'])"],
+        env=env, capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["1", "1"]

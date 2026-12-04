@@ -12,7 +12,6 @@ Tool-Ausfuehrung (Tool -> Ergebnis -> erneute Anfrage), begrenzt durch
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 import logging
 import random
