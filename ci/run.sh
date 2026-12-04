@@ -118,8 +118,8 @@ stage_py_unit() {
     rm -rf "$cache" "$OUT/py-unit.flaky"
     "$PY" -m pytest tests -q -o cache_dir="$cache" -rf && return 0
     [ "${DJQWEN_CI_NO_RETRY:-0}" = 1 ] && return 1
-    # Einige Engine-Tests messen Echtzeit-Mischung und kippen auf stark ausgelastetem Rechner
-    # (z. B. tests/audio/test_engine.py::test_crossfade_silence_aware_and_equal_power).
+    # Einige Engine-Tests mischen getaktet in (beschleunigter) Echtzeit und koennen auf extrem
+    # ueberlastetem Rechner einen Takt verpassen (tests/audio/test_engine.py).
     # Einmal NUR die fehlgeschlagenen Tests wiederholen; gruen danach = "flaky" in der
     # Zusammenfassung. Rot bleibt rot. DJQWEN_CI_NO_RETRY=1 schaltet das ab.
     log "Wiederhole nur die fehlgeschlagenen Tests einmal (--last-failed) …"

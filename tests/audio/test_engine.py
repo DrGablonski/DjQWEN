@@ -67,7 +67,11 @@ def test_soft_clip_bounds():
 def test_crossfade_silence_aware_and_equal_power(rig, tones):
     a = tones("a", [(0.5, 0, 0), (3.0, 440, 0.5), (1.5, 0, 0)])   # Anfangs- + Endstille
     b = tones("b", [(0.7, 0, 0), (3.0, 660, 0.5)])
-    r = rig(settings=settings())
+    # Getaktet wie echte Wiedergabe (nur schneller): mit speed=None holt der Mixer den Decoder
+    # ein, bevor dieser das Dateiende kennt – die Endstille ist dann noch unbekannt und der
+    # Crossfade startet nach Nenndauer (zufaellig 0.3–1.5 s zu lang). Real puffert der Decoder
+    # >= 16 s voraus, das Ende ist also lange vor dem Crossfade bekannt.
+    r = rig(settings=settings(), speed=8.0)
     r.engine.load(make_playable(a))
     r.engine.queue_next(make_playable(b))
     r.wait_stopped()
@@ -314,7 +318,9 @@ def test_decoder_error_mid_track_is_reported(rig, tones, monkeypatch):
 def test_gapless_without_crossfade(rig, tones):
     a = tones("g1", [(1.0, 440, 0.5), (0.5, 0, 0)])
     b = tones("g2", [(0.3, 0, 0), (1.0, 440, 0.5)])
-    r = rig(settings=settings(crossfade=0.0))
+    # getaktet statt speed=None: Endstille muss bekannt sein, bevor der Mixer dort ankommt
+    # (siehe test_crossfade_silence_aware_and_equal_power)
+    r = rig(settings=settings(crossfade=0.0), speed=8.0)
     r.engine.load(make_playable(a))
     r.engine.queue_next(make_playable(b))
     r.wait_stopped()

@@ -15,7 +15,7 @@ Laufzeit je Stufe; die Ausgabe jeder Stufe liegt zusätzlich in `ci/.out/<stufe>
 | Stufe | Was |
 |---|---|
 | `setup` | eigenes `.venv` im Checkout (uv, Python 3.12) + `pip install -e .[dev]`; prüft, dass `djqwen` aus *diesem* Checkout kommt |
-| `py-unit` | `pytest tests` (offline); Fehlschläge werden **einmal** einzeln wiederholt (`--last-failed`) – grün erst in der Wiederholung steht als „flaky“ in der Zusammenfassung (`DJQWEN_CI_NO_RETRY=1` schaltet das ab). Grund: Echtzeit-Engine-Tests wie `test_crossfade_silence_aware_and_equal_power` kippen auf stark ausgelastetem Rechner |
+| `py-unit` | `pytest tests` (offline); Fehlschläge werden **einmal** einzeln wiederholt (`--last-failed`) – grün erst in der Wiederholung steht als „flaky“ in der Zusammenfassung (`DJQWEN_CI_NO_RETRY=1` schaltet das ab). Grund: getaktete Engine-Tests (`tests/audio/test_engine.py`) können auf extrem überlastetem Rechner einen Takt verpassen |
 | `py-e2e` | `ci/e2e/stack.py` startet den echten `djqwen serve --insecure --no-audio`, dann `pytest ci/e2e` (HTTP + WebSocket) |
 | `mac-build` | Mac-App (`macapp/`) mit xtool gegen das macOS-SDK kompilieren (`--swift-sdk arm64-apple-macosx`) – nur Compile-Check |
 | `swift-e2e` | `ci/swift-e2e` unter Linux bauen und gegen einen echten Kern laufen lassen |
