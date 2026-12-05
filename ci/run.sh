@@ -9,7 +9,7 @@
 # Stufen:
 #   setup       eigenes .venv im Checkout (uv) + `pip install -e .[dev]`
 #   py-lint     ruff (Regeln in pyproject.toml: Env nur in config.py, keine stillen Fehler …)
-#   py-unit     pytest tests/  (offline)
+#   py-unit     pytest tests/  (offline; parallel ueber pytest-xdist)
 #   py-e2e      echter `djqwen serve --insecure --no-audio` + HTTP/WS-Ablaeufe (ci/e2e)
 #   mac-build   Mac-App gegen das macOS-SDK kompilieren (xtool, nur Compile-Check)
 #   swift-e2e   echte App-Kernklassen (APIClient/Models/EventStream) unter Linux bauen und
@@ -17,6 +17,7 @@
 #
 # Umgebung (alles optional):
 #   DJQWEN_CI_JOBS         Swift-Parallelitaet (Standard 8; taskset auf so viele Kerne)
+#   DJQWEN_CI_PYTEST_JOBS  pytest-xdist-Workerzahl fuer py-unit (Standard 4; 0 = seriell)
 #   DJQWEN_CI_SWIFT_BIN    Swift-Toolchain   (Standard /root/swift-tc/swift-6.4.3-RELEASE-ubuntu24.04/usr/bin)
 #   DJQWEN_CI_XTOOL_BIN    xtool-Fakebin     (Standard /root/xtool/fakebin, liefert `codesign`)
 #   DJQWEN_CI_SWIFT_LOCK   Sperrdatei, damit nie zwei Swift-Builds gleichzeitig laufen
@@ -121,7 +122,12 @@ stage_py_lint() {
 stage_py_unit() {
     local cache="$OUT/.pytest-cache"
     rm -rf "$cache" "$OUT/py-unit.flaky"
-    "$PY" -m pytest tests -q -o cache_dir="$cache" -rf && return 0
+    # pytest-xdist (zusaetzliches Dev-Extra): die Suite wartet groesstenteils in (beschleunigter)
+    # Echtzeit; parallel ueberlappen sich diese Wartezeiten statt sich zu reihen. Standard 4
+    # Worker (DJQWEN_CI_PYTEST_JOBS; 0 schaltet ab): deutlich mehr Worker lassen die Takt-Tests
+    # in tests/audio flakern, ohne spuerbar schneller zu sein. Die Wiederholung unten bleibt
+    # seriell und faengt vereinzelte Takt-Verfehlungen wie bisher ab.
+    "$PY" -m pytest tests -q -n "${DJQWEN_CI_PYTEST_JOBS:-4}" -o cache_dir="$cache" -rf && return 0
     [ "${DJQWEN_CI_NO_RETRY:-0}" = 1 ] && return 1
     # Einige Engine-Tests mischen getaktet in (beschleunigter) Echtzeit und koennen auf extrem
     # ueberlastetem Rechner einen Takt verpassen (tests/audio/test_engine.py).
