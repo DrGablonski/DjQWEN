@@ -7,6 +7,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Wie im Forgejo-Workflow: ein neuerer Lauf ersetzt einen laufenden Alt-Lauf desselben Zweigs
+# (schnell hintereinandergepushte Branches brauchen nur den letzten Stand zu prüfen).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Der Job braucht nur Lesezugriff aufs Repository.
+permissions:
+  contents: read
+
 jobs:
   python:
     runs-on: ubuntu-latest
@@ -14,7 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          # Wheel-Downloads über den Actions-Cache wiederverwenden (Schlüssel: pyproject.toml).
+          enable-cache: true
       - name: System-Bibliotheken (PortAudio fuer sounddevice)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libportaudio2
+        # Erst ohne `apt-get update` versuchen – die Runner-Images haben Paketlisten an Bord;
+        # nur wenn das Packet dort fehlt, aktualisiert und installiert.
+        run: |
+          sudo apt-get install -y -qq libportaudio2 \
+            || { sudo apt-get update -qq && sudo apt-get install -y -qq libportaudio2; }
       - name: ci/run.sh py-lint py-unit py-e2e
         run: ci/run.sh py-lint py-unit py-e2e
