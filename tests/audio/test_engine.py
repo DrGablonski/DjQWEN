@@ -90,6 +90,16 @@ def test_crossfade_silence_aware_and_equal_power(rig, tones):
     assert reasons == ["crossfade", "eof"]
 
 
+def test_queue_next_crossfade_overrides_setting(rig, tones):
+    a = tones("a", [(3.0, 440, 0.5)])
+    b = tones("b", [(3.0, 660, 0.5)])
+    r = rig(settings=settings(crossfade=1.0, trim_lead=False, tail_detect=False), speed=8.0)
+    r.engine.load(make_playable(a))
+    r.engine.queue_next(make_playable(b), crossfade=0.5)
+    r.wait_stopped()
+    assert [e.data["crossfade"] for e in r.of("engine.track_started")] == [0.0, 0.5]
+
+
 def test_crossfade_shape_old_down_new_up(rig, tones):
     a = tones("a", [(3.0, 440, 0.5)])
     b = tones("b", [(3.0, 3000, 0.5)])

@@ -185,6 +185,7 @@ class Deck:
         self._dec = decoder
         self.duration = decoder.duration or float(playable.track.duration or 0.0)
         self.start_frame = start_frame
+        self.crossfade: float | None = None        # eigene Ueberblendlaenge als Nachfolger
         self.pos = start_frame                     # nur der Mixer schreibt
         self._cond = threading.Condition()
         self._chunks: deque[tuple[int, np.ndarray]] = deque()
@@ -609,8 +610,9 @@ class Engine:
             installed.wait(1.0)         # danach sind position/duration schon die des neuen Titels
         return deck.id
 
-    def queue_next(self, playable: Playable | None) -> int | None:
+    def queue_next(self, playable: Playable | None, crossfade: float | None = None) -> int | None:
         """Nachfolger fuer den automatischen Crossfade am Titelende (None = Nachfolger verwerfen).
+        ``crossfade`` legt die Ueberblendung fuer genau diesen Wechsel fest (None = Einstellung).
         Ersetzt einen bereits vorgemerkten Nachfolger. Wirft MediaError."""
         if playable is None:
             with self._lock:
@@ -620,6 +622,8 @@ class Engine:
         with self._lock:
             epoch = self._epoch
         deck = self._make_deck(playable, 0.0, trim=True)
+        if crossfade is not None:
+            deck.crossfade = max(0.0, crossfade)
         with self._lock:
             stale = epoch != self._epoch
             if not stale:
@@ -957,12 +961,14 @@ class Engine:
         if main is None or self._frozen or self._seeking is not None or self._seek_target is not None:
             return
         rem = main.remaining()
-        xf = int(s.crossfade * SR)
-        if not main.ending_sent and rem is not None and rem <= xf + int(s.prepare_seconds * SR):
+        nxt = self._next
+        xf_s = s.crossfade if nxt is None or nxt.crossfade is None else nxt.crossfade
+        xf = int(xf_s * SR)
+        # Vorlauf nach der Einstellung: der Nachfolger (und seine Laenge) steht dann noch nicht fest.
+        if not main.ending_sent and rem is not None and rem <= int((s.crossfade + s.prepare_seconds) * SR):
             main.ending_sent = True
             self._emit("engine.track_ending", deck=main.id, ref=str(main.track.ref),
                        remaining=round(rem / SR, 3))
-        nxt = self._next
         if main.exhausted():
             if main.error:
                 self._emit("engine.error", deck=main.id, message=main.error, where="decoder")
@@ -980,7 +986,7 @@ class Engine:
         if nxt is None or rem is None:
             return
         if rem <= xf and (nxt.ready() or rem <= 0):
-            length = xf if xf <= 0 else max(min(xf, rem), int(min(s.min_crossfade, s.crossfade) * SR))
+            length = xf if xf <= 0 else max(min(xf, rem), int(min(s.min_crossfade, xf_s) * SR))
             if nxt.duration > 0:
                 length = min(length, int(nxt.duration * SR / 3))
             self._start_crossfade(max(0, length))

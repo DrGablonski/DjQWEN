@@ -28,6 +28,7 @@ from djqwen.model import (Event, EventSink, Materializer, Narrator, NextTrackPro
                           Playable, QueueItem, RepeatMode, Track, VoiceClip)
 
 from .queue import PlayQueue
+from .transition import transition_seconds
 
 log = logging.getLogger(__name__)
 
@@ -617,7 +618,9 @@ class PlayerController:
             async with self._lock():
                 if self._prep is not prep:
                     return
-                deck = await self._queue_next_guarded(prep.playable)
+                fade = transition_seconds(self.engine.settings.crossfade,
+                                          prev.track if prev else None, prep.item.track)
+                deck = await self._queue_next_guarded(prep.playable, fade)
         except Exception as exc:  # noqa: BLE001 – Datei kaputt: naechsten Kandidaten nehmen
             if self._prep is not prep:
                 return
@@ -641,13 +644,13 @@ class PlayerController:
         self._attach_narration(deck, narr)
         self._replay_orphans(deck)
 
-    async def _queue_next_guarded(self, playable: Playable) -> int | None:
+    async def _queue_next_guarded(self, playable: Playable, crossfade: float | None = None) -> int | None:
         """``engine.queue_next`` im Thread – abbruchfest: Wird die Aufgabe abgebrochen
         (Stop/Skip/Queue-Aenderung), laeuft der Thread trotzdem zu Ende. Dann wird hier – noch
         unter dem Lade-Lock, also vor dem Stop/Load des Abbrechenden – auf ihn gewartet und
         der vorgemerkte Nachfolger wieder verworfen. Sonst laege ein verwaister Nachfolger in
         der Engine (Musik nach Stop, falscher Titel nach Skip)."""
-        fut = asyncio.ensure_future(asyncio.to_thread(self.engine.queue_next, playable))
+        fut = asyncio.ensure_future(asyncio.to_thread(self.engine.queue_next, playable, crossfade))
         try:
             return await asyncio.shield(fut)
         except asyncio.CancelledError:

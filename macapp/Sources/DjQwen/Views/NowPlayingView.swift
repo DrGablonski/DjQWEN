@@ -24,6 +24,7 @@ struct NowPlayingView: View {
     private var stage: some View {
         ScrollView {
             VStack(spacing: 22) {
+                PlaybackHint()
                 CapsulePicker(items: [(true, "Bär"), (false, "Cover")], selection: $showBaer)
                     .help("Bär-Bühne oder großes Cover")
                     .frame(maxWidth: .infinity, alignment: .trailing)
