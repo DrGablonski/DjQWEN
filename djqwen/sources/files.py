@@ -126,6 +126,7 @@ class FileSource:
         title, artist = _split(stem)
         duration = 0.0
         loudness: float | None = None
+        music = {}
         try:
             import mutagen  # typischerweise dank yt-dlp vorhanden
             from mutagen.easyid3 import EasyID3  # noqa: F401
@@ -135,6 +136,12 @@ class FileSource:
                 artist = str(_first_tag(tags, "artist", "albumartist")) or artist
                 title = str(_first_tag(tags, "title")) or title
                 loudness = _read_replaygain(tags)
+                for key, names in (("bpm", ("bpm", "TBPM", "tmpo")),
+                                   ("key", ("initialkey", "TKEY", "INITIALKEY")),
+                                   ("energy", ("energy", "TXXX:ENERGY"))):
+                    value = _first_tag(tags, *names)
+                    if value:
+                        music[key] = value
         except Exception:  # noqa: BLE001
             log.debug("Metadaten zu %s nicht lesbar", path, exc_info=True)
         try:
@@ -147,7 +154,7 @@ class FileSource:
             ref=TrackRef(SourceKind.FILE, os.path.abspath(path)),
             title=title or stem, artist=artist,
             duration=duration, loudness_lufs=loudness,
-            extra={"path": os.path.abspath(path),
+            extra={**music, "path": os.path.abspath(path),
                    "ext": os.path.splitext(path)[1].lower(),
                    "size": size, "mtime": mtime},
         )

@@ -151,8 +151,24 @@ async def search(request: web.Request) -> web.Response:
     limit = _int_q(request, "limit", 20, 1, 100)
     if not q:
         return web.json_response({"results": {"jellyfin": [], "youtube": []}})
-    res = await _core(request).search(q, source, limit)
-    return web.json_response({"results": {k: _tracks(v) for k, v in res.items()}})
+    failed: list[str] = []
+    res = await _core(request).search(q, source, limit, failed=failed)
+    return web.json_response({"results": {k: _tracks(v) for k, v in res.items()},
+                              "failed_sources": sorted(failed)})
+
+
+async def queue_edit(request: web.Request) -> web.Response:
+    body = await _body(request)
+    action = body.get("action")
+    values = body.get("values", [])
+    if (action not in ("replace", "next", "end", "play", "remove", "undo")
+            or not isinstance(values, list) or len(values) > 5000
+            or not all(isinstance(v, str) and v.strip() for v in values)
+            or (action == "undo") != (not values)
+            or (action == "play" and len(values) != 1)):
+        raise CoreError("Ungültige Warteschlangenaktion oder Auswahl", "bad_request")
+    await _core(request).edit_queue(action, values)
+    return _queue(request)
 
 
 async def queue_get(request: web.Request) -> web.Response:
@@ -209,11 +225,31 @@ async def library_list(request: web.Request) -> web.Response:
         items = _browse(await _jf_call(lib.playlists(limit, offset)), "playlist")
     elif kind == "recent":
         items = _typed_tracks(await _jf_call(lib.recent(limit, offset)))
+    elif kind == "recommended":
+        core = _core(request)
+        assert core.radio is not None and core.controller is not None
+        pool = await _jf_call(lib.random(min(limit * 4, 100), offset))
+        cur = core.controller.current
+        ranked = await core.radio.recommend(pool, cur.track if cur else None, limit)
+        items = _typed_tracks(ranked)
     elif kind == "random":
         items = _typed_tracks(await _jf_call(lib.random(limit, offset)))
     else:
         raise CoreError(f"Unbekannte Liste: {kind}", "not_found", 404)
     return web.json_response({"items": items})
+
+
+async def _collection_tracks(request: web.Request, fetch, key: str) -> list[Track]:
+    tracks: list[Track] = []
+    while True:
+        batch = await _jf_call(fetch(key, limit=200, offset=len(tracks)))
+        if len(tracks) + len(batch) > 5000:
+            raise CoreError("Sammlung enthält mehr als 5000 Titel.", "collection_too_large", 413)
+        tracks.extend(batch)
+        if len(batch) < 200:
+            break
+    await _core(request).remember_collection(tracks)
+    return tracks
 
 
 async def library_album(request: web.Request) -> web.Response:
@@ -222,7 +258,7 @@ async def library_album(request: web.Request) -> web.Response:
     info = await _jf_call(lib.album(aid))
     if info is None:
         raise CoreError("Album nicht gefunden", "not_found", 404)
-    tracks = await _jf_call(lib.album_tracks(aid))
+    tracks = await _collection_tracks(request, lib.album_tracks, aid)
     return web.json_response({"album": _browse([info], "album")[0], "tracks": _tracks(tracks)})
 
 
@@ -232,7 +268,7 @@ async def library_playlist(request: web.Request) -> web.Response:
     info = await _jf_call(lib.playlist(pid))
     if info is None:
         raise CoreError("Playlist nicht gefunden", "not_found", 404)
-    tracks = await _jf_call(lib.playlist_tracks(pid))
+    tracks = await _collection_tracks(request, lib.playlist_tracks, pid)
     return web.json_response({"playlist": _browse([info], "playlist")[0],
                               "tracks": _tracks(tracks)})
 
@@ -391,6 +427,13 @@ async def stats(request: web.Request) -> web.Response:
 
 
 # --------------------------------------------------------------------------- DJ & Settings
+async def clear_chat(request: web.Request) -> web.Response:
+    assistant = _core(request).assistant
+    assert assistant is not None
+    await assistant.clear_context()
+    return web.json_response({"ok": True})
+
+
 async def dj_ask(request: web.Request) -> web.Response:
     body = await _body(request)
     text = body.get("text")
@@ -435,6 +478,7 @@ def setup(app: web.Application) -> None:
     r.add_post(f"{API}/play", play)
     r.add_get(f"{API}/search", search)
     r.add_get(f"{API}/queue", queue_get)
+    r.add_post(f"{API}/queue/edit", queue_edit)
     r.add_delete(f"{API}/queue", queue_clear)
     r.add_delete(f"{API}/queue/{{id}}", queue_remove)
     r.add_post(f"{API}/queue/{{id}}/move", queue_move)
@@ -453,6 +497,7 @@ def setup(app: web.Application) -> None:
     r.add_get(f"{API}/history", history)
     r.add_get(f"{API}/stats", stats)
     r.add_post(f"{API}/dj/ask", dj_ask)
+    r.add_delete(f"{API}/dj/ask", clear_chat)
     r.add_get(f"{API}/settings", settings_get)
     r.add_patch(f"{API}/settings", settings_patch)
     r.add_get(f"{API}/artwork/{{ref}}", artwork)

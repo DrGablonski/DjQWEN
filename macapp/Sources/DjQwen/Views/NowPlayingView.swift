@@ -22,37 +22,40 @@ struct NowPlayingView: View {
     }
 
     private var stage: some View {
-        VStack(spacing: 22) {
-            Spacer(minLength: 0)
-            Group {
-                if showBaer {
-                    BaerStageView()
-                        .aspectRatio(4.0 / 3.0, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius + 4, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius + 4, style: .continuous)
-                            .strokeBorder(.primary.opacity(0.10), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.4), radius: 28, y: 14)
-                } else {
-                    ArtworkView(track: store.track, size: 380, cornerRadius: Theme.panelRadius)
-                        .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
-                        .overlay(alignment: .bottom) {
-                            if store.dj.speaking, !store.dj.text.isEmpty {
-                                DJCaption(text: store.dj.text).padding(12)
+        ScrollView {
+            VStack(spacing: 22) {
+                CapsulePicker(items: [(true, "Bär"), (false, "Cover")], selection: $showBaer)
+                    .help("Bär-Bühne oder großes Cover")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                Group {
+                    if showBaer {
+                        BaerStageView()
+                            .aspectRatio(4.0 / 3.0, contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius + 4, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius + 4, style: .continuous)
+                                .strokeBorder(.primary.opacity(0.10), lineWidth: 0.5))
+                            .shadow(color: .black.opacity(0.4), radius: 28, y: 14)
+                    } else {
+                        ArtworkView(track: store.track, size: 320, cornerRadius: Theme.panelRadius)
+                            .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
+                            .overlay(alignment: .bottom) {
+                                if store.dj.speaking, !store.dj.text.isEmpty {
+                                    DJCaption(text: store.dj.text).padding(12)
+                                }
                             }
-                        }
+                    }
                 }
-            }
-            .frame(maxWidth: 640, maxHeight: 470)
+                .frame(maxWidth: 560)
 
-            trackInfo
-            Spacer(minLength: 0)
+                trackInfo
+                HomeSections()
+                    .frame(maxWidth: 640, alignment: .leading)
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .topTrailing) {
-            CapsulePicker(items: [(true, "Bär"), (false, "Cover")], selection: $showBaer)
-                .help("Bär-Bühne oder großes Cover")
-        }
+        .scrollIndicators(.never)
     }
 
     @ViewBuilder
@@ -79,6 +82,7 @@ struct NowPlayingView: View {
                     }
                 }
                 .font(.caption.weight(.medium))
+                likeButton(t)
                 if showBaer, store.dj.speaking, !store.dj.text.isEmpty {
                     // Untertitel steht schon auf der Buehne – hier nur Hinweis.
                     Label("DjQwen spricht …", systemImage: "waveform")
@@ -95,9 +99,12 @@ struct NowPlayingView: View {
                     .multilineTextAlignment(.center)
                 HStack {
                     Button("Suchen") { store.focusSearch() }
-                    Button("DJ-Modus starten") {
-                        store.setDJMode(true)
-                        store.play()
+                    Button(store.queue.items.isEmpty ? "Starttitel für den DJ wählen …" : "DJ-Modus starten") {
+                        if store.queue.items.isEmpty {
+                            UIRouter.shared.sheet = .seed
+                        } else {
+                            store.setDJMode(true)
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
@@ -105,22 +112,45 @@ struct NowPlayingView: View {
             }
         }
     }
+
+    private func likeButton(_ track: Track) -> some View {
+        let liked = store.favorites.contains { $0.ref == track.ref }
+        return Button {
+            store.like(track)
+        } label: {
+            Label(liked ? "Gemerkt" : "Gefällt mir", systemImage: liked ? "heart.fill" : "heart")
+        }
+        .buttonStyle(SuggestionChipStyle())
+        .keyboardShortcut("l", modifiers: .command)
+        .help(liked ? "Aus den Favoriten entfernen (⌘L)" : "Zu den Favoriten (⌘L)")
+        .padding(.top, 4)
+    }
 }
 
-/// Warteschlange: Ziehen zum Sortieren, Entfernen per Knopf/Kontextmenue.
+/// Warteschlange: Ziehen zum Sortieren, Mehrfachauswahl, ⌫ entfernt, ↩ spielt, ⌘Z holt zurueck.
 struct QueueView: View {
     @Environment(AppStore.self) private var store
+    @State private var selection = Set<String>()
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Text("Als Nächstes")
                     .display(22)
                 Spacer()
                 if store.djMode {
-                    Label("DJ füllt nach", systemImage: "sparkles")
-                        .font(.caption)
+                    Image(systemName: "sparkles")
                         .foregroundStyle(Theme.accent)
+                        .help("Der DJ füllt nach")
+                        .accessibilityLabel("Der DJ füllt nach")
+                }
+                if store.canUndoQueue {
+                    Button { store.undoQueue() } label: {
+                        Label("Rückgängig", systemImage: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut("z", modifiers: .command)
+                    .help("Entfernte Titel zurückholen (⌘Z)")
                 }
                 Button("Leeren") { store.clearQueue() }
                     .buttonStyle(.borderless)
@@ -140,17 +170,10 @@ struct QueueView: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                List {
+                List(selection: $selection) {
                     ForEach(store.queue.items) { item in
                         QueueRow(item: item)
-                            .contextMenu {
-                                Button {
-                                    store.play(item.track, when: .now)
-                                } label: { Label("Jetzt spielen", systemImage: "play.fill") }
-                                Button(role: .destructive) {
-                                    store.removeFromQueue(item)
-                                } label: { Label("Aus Queue entfernen", systemImage: "minus.circle") }
-                            }
+                            .tag(item.id)
                     }
                     .onMove { source, destination in
                         store.moveQueue(from: source, to: destination)
@@ -158,14 +181,62 @@ struct QueueView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .contextMenu(forSelectionType: String.self) { ids in
+                    let items = picked(ids)
+                    if items.count == 1, let item = items.first {
+                        Button { store.playQueued(item) } label: { Label("Jetzt spielen", systemImage: "play.fill") }
+                        TrackMenuItems(track: item.track, showPlay: false)
+                        Divider()
+                    }
+                    if !items.isEmpty {
+                        Button(role: .destructive) { remove(ids) } label: {
+                            Label(items.count == 1 ? "Aus Queue entfernen" : "\(items.count) Titel entfernen",
+                                  systemImage: "minus.circle")
+                        }
+                    }
+                } primaryAction: { ids in
+                    play(ids)
+                }
+                .onDeleteCommand { remove(selection) }
+                .onKeyPress(.return) {
+                    play(selection)
+                    return .handled
+                }
             }
-            if store.queue.historyLen > 0 {
+            if !selection.isEmpty {
+                HStack {
+                    Text("\(selection.count) ausgewählt").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Entfernen", role: .destructive) { remove(selection) }
+                }
+                .font(.caption)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            } else if store.queue.historyLen > 0 {
                 Text("\(store.queue.historyLen) Titel im Verlauf")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .padding(8)
             }
         }
+        .onChange(of: store.queue.items.map(\.id)) { _, ids in
+            selection.formIntersection(ids)
+        }
+    }
+
+    private func picked(_ ids: Set<String>) -> [QueueItem] {
+        store.queue.items.filter { ids.contains($0.id) }
+    }
+
+    private func play(_ ids: Set<String>) {
+        if let item = picked(ids).first { store.playQueued(item) }
+    }
+
+    private func remove(_ ids: Set<String>) {
+        let items = picked(ids)
+        guard !items.isEmpty else { return }
+        store.removeQueued(items)
+        selection.subtract(ids)
     }
 }
 
@@ -202,7 +273,7 @@ struct QueueRow: View {
             }
             if hovering {
                 Button {
-                    store.removeFromQueue(item)
+                    store.removeQueued([item])
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
@@ -216,7 +287,7 @@ struct QueueRow: View {
             }
         }
         .padding(.vertical, 2)
-        .rowHighlight()
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
 }

@@ -272,3 +272,30 @@ async def test_close_no_hanging_tasks_or_threads(harness):
             if t.name.startswith("djqwen") and t.name not in before]
     assert left == []
     assert h.ctl._tasks == set()
+
+
+async def test_dj_off_during_first_search_does_not_start(harness):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowProvider:
+        async def next_tracks(self, *_):
+            started.set()
+            await release.wait()
+            return [tr("a")]
+
+    h = await harness(["a"], provider=SlowProvider())
+    task = asyncio.create_task(h.ctl.set_dj_mode(True))
+    await asyncio.wait_for(started.wait(), 2)
+    await h.ctl.set_dj_mode(False)
+    release.set()
+    await task
+    assert h.ctl.state == PlayState.STOPPED
+    assert not h.ctl.queue.upcoming and not h.played()
+
+
+async def test_empty_radio_explains_how_to_start(harness):
+    h = await harness([], provider=FakeProvider([]))
+    await h.ctl.set_dj_mode(True)
+    assert h.provider.calls == 1
+    assert "Titel" in h.of("error")[-1].data["message"]

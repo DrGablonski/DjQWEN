@@ -138,3 +138,20 @@ def test_reopen_uses_same_options_and_timeout(monkeypatch, tmp_path):
     assert calls[1].get("timeout") == (3.0, 7.0)
     assert calls[1].get("options") == calls[0].get("options")
     assert "X-Emby-Token: k\r\n" in calls[1]["options"]["headers"]
+
+
+def test_bad_packet_limit(tones):
+    import av
+
+    class BrokenPacket:
+        def decode(self):
+            raise av.error.InvalidDataError(1, "kaputtes Paket")
+
+    dec = Decoder(str(tones("s", [(0.2, 440, 0.1)])))
+    try:
+        for _ in range(200):
+            assert dec._safe_decode(BrokenPacket()) == []
+        with pytest.raises(MediaError, match="defekte Audiopakete"):
+            dec._safe_decode(BrokenPacket())
+    finally:
+        dec.close()

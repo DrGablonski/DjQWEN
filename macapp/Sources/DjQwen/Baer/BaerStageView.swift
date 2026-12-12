@@ -106,9 +106,13 @@ struct BaerStageView: View {
                     .padding(10)
             }
         }
+        .overlay { BaerReactionOverlay() }
+        .contentShape(Rectangle())
+        .onTapGesture { BaerReactions.shared.wave() }
         .animation(.easeInOut(duration: 0.25), value: store.dj.speaking)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityLabel("Bär-DJ")
+        .accessibilityAction(named: "Bär grüßen") { BaerReactions.shared.wave() }
     }
 
     private func clipStage(_ engine: BaerEngine) -> some View {

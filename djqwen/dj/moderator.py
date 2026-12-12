@@ -46,6 +46,7 @@ class ModeratorSettings:
     profile: str = ""                   # LLM-Profil/Persona (leer = Standard)
     timezone: str = "Europe/Berlin"
     dj_name: str = "DJ Kwen"
+    style: str = "normal"               # normal, ruhig, energisch oder kurz
     max_recent: int = 24                # Merkt sich letzte Texte/Redewendungen
 
 
@@ -105,10 +106,13 @@ class Moderator:
         if not self._speak_now():
             return None
         text = await self._text_for_transition(prev, nxt, context)
-        text = _clip(text, self.settings.max_chars)
-        text = self._avoid_repeat(text)
+        text = _clip(self._avoid_repeat(text), self._limit())
         self._recent.append(text)
         return await self._speak(text, kind=self._kind_for(context))
+
+    def _limit(self) -> int:
+        limit = self.settings.max_chars
+        return min(80, limit) if self.settings.style == "kurz" else limit
 
     def _speak_now(self) -> bool:
         every = max(1, self.settings.every_n_transitions)
@@ -125,9 +129,16 @@ class Moderator:
     async def _text_for_transition(self, prev: Track | None, nxt: Track,
                                    context: dict[str, Any]) -> str:
         mood = _mood_of(context)
-        tmpl = self.templates.between(
-            _track_tuple(prev), _track_tuple(nxt), mood=mood,
-            dj_mode=bool(context.get("dj_mode")), first=bool(context.get("first")))
+        song = nxt.title + (f" von {nxt.artist}" if nxt.artist else "")
+        tmpl = {
+            "kurz": f"{song}.",
+            "ruhig": f"Lehn dich zurück und genieße {song}.",
+            "energisch": f"Auf geht’s! Hier kommt {song}!",
+        }.get(self.settings.style)
+        if not tmpl:
+            tmpl = self.templates.between(
+                _track_tuple(prev), _track_tuple(nxt), mood=mood,
+                dj_mode=bool(context.get("dj_mode")), first=bool(context.get("first")))
         if self.llm is None or not getattr(self.llm, "available", False):
             return tmpl
         prompt = self._build_prompt(prev, nxt, context, mood)
@@ -149,9 +160,11 @@ class Moderator:
     def _build_prompt(self, prev: Track | None, nxt: Track, context: dict[str, Any],
                       mood: dict[str, Any]) -> str:
         """Knapper deutschsprachiger Auftrag mit Kontext – kein Titel wird verraten."""
+        style = {"ruhig": "ruhig und zurückhaltend", "kurz": "nur mit Titel und Interpret",
+                 "energisch": "energisch und mitreißend"}.get(self.settings.style, "locker")
         lines = [
             "Du bist ein deutschsprachiger Radio-DJ. Sage in hoechstens "
-            f"{self.settings.max_chars} Zeichen kurz und locker den Uebergang an.",
+            f"{self._limit()} Zeichen {style} den Uebergang an.",
             "Ein Satz, kein Englisch, keine Sonderzeichen, keine Emojis.",
         ]
         pt, pa = _track_tuple(prev)
@@ -191,6 +204,8 @@ class Moderator:
     # ---------------------------------------------------------------- Zuruf
     async def shout(self, current: Track, context: dict[str, Any]) -> VoiceClip | None:
         if not self.voice_available:
+            return None
+        if self.settings.style in ("ruhig", "kurz"):
             return None
         now = time.monotonic()
         if now - self._last_shout_at < self.settings.shout_min_interval_s:

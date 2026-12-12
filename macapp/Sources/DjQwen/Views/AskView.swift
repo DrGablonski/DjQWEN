@@ -8,19 +8,22 @@ struct AskView: View {
 
     private let suggestions = [
         "Spiel was Entspanntes zum Kochen",
-        "Mehr wie dieser Song",
+        "Was läuft gerade?",
         "Mach eine Playlist für den Sommerabend",
-        "Was läuft da gerade?",
+        "Mehr wie dieser Song",
+        "Etwas leiser",
+        "Stoppe in 30 Minuten",
     ]
 
     var body: some View {
         VStack(spacing: 0) {
             PageHeader("Frag DjQwen", subtitle: "Steuere die Musik in deinen Worten") {
                 if !store.chat.isEmpty {
-                    Button("Verlauf leeren") { store.clearChat() }
+                    Button("Verlauf leeren") { store.clearChat() }.disabled(store.chatBusy)
                         .buttonStyle(.borderless)
                 }
             }
+            if store.health.llm.ok != true { llmNotice }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -58,20 +61,29 @@ struct AskView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Sag DjQwen, was du hören willst – er sucht, stellt an und moderiert.")
+            Text("Sag DjQwen, was du hören willst. Er kann suchen, abspielen, anstellen und die Wiedergabe steuern.")
                 .foregroundStyle(.secondary)
             FlowRow(items: suggestions) { s in
                 Button(s) { send(s) }
                     .buttonStyle(SuggestionChipStyle())
             }
-            if store.health.llm.ok == false {
-                Label("Das LLM ist gerade nicht erreichbar – DjQwen antwortet eingeschränkt.",
-                      systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-            }
         }
         .padding(.vertical, 20)
+    }
+
+    /// Ohne KI antwortet nur der Regel-Parser des Kerns – das sagen wir vorher.
+    private var llmNotice: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            Text((store.health.llm.ok == false ? "Die KI ist nicht erreichbar." : "Die KI ist nicht eingerichtet oder ihr Status unbekannt.")
+                 + " Suche, Playlists und Wiedergabebefehle funktionieren auch ohne KI.")
+                .font(.callout)
+            Spacer()
+            Button("KI-Einstellungen") { UIRouter.shared.settings(.llm, in: store) }
+        }
+        .padding(10)
+        .glassSurface()
+        .padding(.horizontal, Theme.pageInset)
     }
 
     private var inputBar: some View {
@@ -140,7 +152,12 @@ private struct ChatBubble: View {
                     .padding(.vertical, 9)
                     .foregroundStyle(message.role == .user ? Color.white : Color.primary)
                     .background(bubbleBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                ForEach(message.actions, id: \.self) { action in
+                if !message.actions.isEmpty {
+                    Text("Aufgerufene Aktionen")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                ForEach(Array(message.actions.enumerated()), id: \.offset) { _, action in
                     Label(action, systemImage: "bolt.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -186,7 +186,9 @@ async def test_search_all_gruppiert_und_isoliert_fehler():
     r = make(jf_hits=[JF_TRACK], yt_hits=[YT_TRACK])
     r.sources[SourceKind.FILE] = FakeSource(SourceKind.FILE,
                                             error=MediaError("kein Verzeichnis"))
-    out = await r.search_all("lucky")
+    failed = []
+    out = await r.search_all("lucky", failed=failed)
+    assert failed == ["file"]
     assert set(out) == {"jellyfin", "youtube", "file"}
     assert out["jellyfin"] == [JF_TRACK] and out["youtube"] == [YT_TRACK]
     assert out["file"] == []

@@ -294,4 +294,14 @@ class PiperTts:
 
 def _has_piper_module() -> bool:
     import importlib.util
-    return importlib.util.find_spec("piper") is not None
+    if importlib.util.find_spec("piper") is None:
+        return False
+    # eSpeak kann bei fehlenden Sprachdaten den gesamten Prozess beenden.
+    package = importlib.util.find_spec("piper_tts") or importlib.util.find_spec("piper")
+    if package and package.origin:
+        folder = os.path.join(os.path.dirname(package.origin), "espeak-ng-data")
+        if not all(os.path.isfile(os.path.join(folder, name))
+                   for name in ("phontab", "phondata", "phonindex", "intonations")):
+            log.warning("Piper-Sprachdaten fehlen, verwende ggf. externes Piper.")
+            return False
+    return True

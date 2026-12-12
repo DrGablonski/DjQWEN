@@ -154,3 +154,14 @@ async def test_prompt_carries_context():
     assert "22 Uhr" in p
     assert "DJ-Modus" in p
     assert "128" in p
+
+
+async def test_styles_apply_to_template_and_llm():
+    quiet = _mod(style="ruhig", shout_probability=1.0)
+    assert "Lehn dich" in (await quiet.transition(None, _track("N"), {})).text
+    assert await quiet.shout(_track("N"), {}) is None
+    short = _mod(style="kurz")
+    assert (await short.transition(None, _track("N"), {})).text == "N von Artist."
+    llm = FakeLlm()
+    await _mod(style="energisch", llm=llm).transition(None, _track("N"), {})
+    assert "energisch" in llm.prompts[0]

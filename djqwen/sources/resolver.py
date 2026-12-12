@@ -101,7 +101,8 @@ class Resolver(Materializer):
 
     # -------------------------------------------------------------- Suche
     async def search_all(self, query: str,
-                         limit: int | None = None) -> dict[str, list[Track]]:
+                         limit: int | None = None, *,
+                         failed: list[str] | None = None) -> dict[str, list[Track]]:
         """Alle Quellen parallel, gruppiert nach Quellen-Key; eine kaputte
         Quelle liefert eine leere Liste statt den ganzen Aufruf zu kippen."""
         query = (query or "").strip()
@@ -115,9 +116,13 @@ class Resolver(Materializer):
                 return kind.value, list(tracks)
             except MediaError as exc:
                 log.info("Suche in %s fehlgeschlagen: %s", kind.value, exc)
+                if failed is not None:
+                    failed.append(kind.value)
                 return kind.value, []
             except Exception:  # noqa: BLE001
                 log.exception("Suche in %s unerwartet fehlgeschlagen", kind.value)
+                if failed is not None:
+                    failed.append(kind.value)
                 return kind.value, []
 
         pairs = await asyncio.gather(*(run(k) for k in self.sources))

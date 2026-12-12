@@ -34,6 +34,7 @@ SECRET_FIELDS = frozenset({"token", "jellyfin_api_key", "llm_api_key"})
 RUNTIME_KEYS: dict[str, type] = {
     "moderation_enabled": bool,
     "moderation_every": int,
+    "moderation_style": str,
     "crossfade_seconds": float,
     "cache_limit_bytes": int,
 }
@@ -137,6 +138,7 @@ class Config:
     # DJ
     moderation_enabled: bool = True
     moderation_every: int = 1
+    moderation_style: str = "normal"
     dj_name: str = "DJ Kwen"
     timezone: str = "Europe/Berlin"
     # Kern-Takte
@@ -177,10 +179,20 @@ class Config:
         return cfg
 
     def apply_env(self, env: Mapping[str, str]) -> None:
+        # Explizit in der App verwaltete Profile duerfen keine alten TOML-Schluessel erben.
+        if env.get("DJQWEN_APP_JELLYFIN") == "1":
+            self.jellyfin_url = self.jellyfin_api_key = ""
+        if env.get("DJQWEN_APP_LLM") == "1":
+            self.llm_base_url = self.llm_model = self.llm_api_key = ""
+            self.llm_profiles = []
         for name, attr in _ENV_MAP.items():
             raw = env.get(name)
             if raw is not None and raw.strip() != "":
                 self._set(attr, raw.strip(), source=name)
+
+        if "DJQWEN_MUSIC_FOLDER" in env:
+            folder = env["DJQWEN_MUSIC_FOLDER"]
+            self.file_roots = (folder,) if folder else ()
 
     def resolve_paths(self, env: Mapping[str, str]) -> None:
         self.data_dir = str(Path(self.data_dir).expanduser()) if self.data_dir \
@@ -325,7 +337,7 @@ class Config:
 
     def moderator_settings(self):
         from djqwen.dj.moderator import ModeratorSettings
-        return ModeratorSettings(every_n_transitions=max(1, self.moderation_every),
+        return ModeratorSettings(style=self.moderation_style, every_n_transitions=max(1, self.moderation_every),
                                  dj_name=self.dj_name, timezone=self.timezone)
 
     def radio_settings(self):
@@ -361,6 +373,7 @@ _TOML_MAP: dict[tuple[str, str], str] = {
     ("llm", "api_key"): "llm_api_key", ("llm", "persona"): "llm_persona",
     ("llm", "timeout"): "llm_timeout",
     ("tts", "voice"): "piper_voice", ("tts", "piper_bin"): "piper_bin",
+    ("dj", "moderation_style"): "moderation_style",
     ("dj", "moderation_enabled"): "moderation_enabled",
     ("dj", "moderation_every"): "moderation_every", ("dj", "name"): "dj_name",
     ("dj", "timezone"): "timezone",

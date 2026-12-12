@@ -186,3 +186,17 @@ async def test_llm_bad_json_falls_back():
 def test_parse_json_extracts_block_from_prosa():
     assert _parse_json('Hier {"picks": [1, 2]} danke') == {"picks": [1, 2]}
     assert _parse_json("nichts") is None
+
+
+async def test_likes_key_and_skips():
+    class Stats(FakeStats):
+        def liked_refs(self):
+            return {"file:Liked", "file:Skipped"}
+
+    seed = _t("Seed", "S", key="Am")
+    history = FakeHistory(skips={"file:Skipped": 1.0})
+    radio = RadioProvider(history=history, stats=Stats(), similar=_similar(
+        _t("Skipped", key="Am"), _t("Other", key="G", bpm="nan"),
+        _t("Same", musical_key="am"), _t("Liked")))
+    assert [t.title for t in await radio.next_tracks([], seed, 4)] == [
+        "Liked", "Same", "Other", "Skipped"]

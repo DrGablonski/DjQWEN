@@ -6,7 +6,8 @@ import SwiftUI
 /// Serifen-Titel, Kapsel-Reiter, darunter die gruppierten Formulare.
 struct SettingsView: View {
     enum Tab: Hashable { case general, jellyfin, llm, dj, paths }
-    @State private var tab: Tab = .general
+    @State private var router = UIRouter.shared
+    private var tab: Tab { router.settingsTab }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,7 +18,7 @@ struct SettingsView: View {
                     (Tab.llm, "KI"),
                     (Tab.dj, "DJ"),
                     (Tab.paths, "Kern & Pfade"),
-                ], selection: $tab)
+                ], selection: $router.settingsTab)
             }
             Group {
                 switch tab {
@@ -70,6 +71,9 @@ struct GeneralSettings: View {
                     }
                 }
                 Toggle("Bär-Bühne in „Jetzt läuft“ zeigen", isOn: $showBaer)
+            }
+            Section("Einrichtung") {
+                Button("Ersteinrichtung öffnen …") { UIRouter.shared.sheet = .onboarding }
             }
             Section("System") {
                 Toggle("DjQwen beim Anmelden starten", isOn: Binding(get: { loginItem }, set: { setLoginItem($0) }))
@@ -172,13 +176,13 @@ struct JellyfinSettings: View {
     }
 
     private func save() {
-        AppConfig.jellyfinURL = cleanURL
         let ok = Keychain.set(key.isEmpty ? nil : key, for: Keychain.Account.jellyfinKey)
         if !ok {
             note = "Schlüssel konnte nicht im Schlüsselbund gespeichert werden."
             noteIsError = true
             return
         }
+        AppConfig.jellyfinURL = cleanURL
         store.sidecar.restart()
         note = store.sidecar.isExternal
             ? "Gespeichert – externer Kern, bitte selbst neu starten."

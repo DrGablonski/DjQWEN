@@ -34,6 +34,8 @@ async def test_healthz_und_zustand(api):
     assert st["state"] == "stopped"
     assert {"track", "queue", "health", "volume", "shuffle", "repeat", "dj_mode"} <= set(st)
     health = st["health"]
+    assert "youtube" in health
+    assert (await api.call("DELETE", "/dj/ask"))["ok"]
     assert health["jellyfin"]["ok"] is True          # Fake-Jellyfin per config.toml
     assert health["llm"]["ok"] is True               # Fake-LLM
     assert health["audio"]["ok"] is None             # --no-audio
@@ -135,6 +137,7 @@ async def test_queue_verwalten(api):
 
 # --------------------------------------------------------------------------- Bibliothek & Quellen
 async def test_jellyfin_bibliothek_und_reporting(api, events):
+    assert "items" in await api.get("/library/recommended", params={"limit": "3"})
     artists = (await api.get("/library/artists"))["items"]
     assert artists[0]["name"] == "Kavinsky"
     albums = (await api.get("/library/albums"))["items"]
@@ -237,3 +240,41 @@ async def test_websocket_ohne_token_im_insecure_modus(api):
     async with api.s.ws_connect(BASE + "/api/v1/events") as ws:
         msg = await ws.receive_json(timeout=5)
     assert msg["type"] == "state" and "ts" in msg
+
+
+async def test_queue_batch_und_undo(api):
+    refs = [(await file_track(api, title))["ref"] for title in ("Alpha", "Beta", "Gamma")]
+    path = "/queue/edit"
+    await api.post(path, {"action": "replace", "values": [False]}, status=400)
+    await api.post(path, {"action": "play", "values": ["unbekannt"]}, status=404)
+    await api.post(path, {"action": "replace", "values": refs})
+    await api.post("/player/pause")
+    q = await api.get("/queue")
+    ids = [it["id"] for it in q["items"]]
+    assert len(ids) == 2
+    await api.post(path, {"action": "remove", "values": ids + ["alt"]}, status=409)
+    assert not (await api.post(path, {"action": "remove", "values": ids}))["items"]
+    assert (await api.post(path, {"action": "undo"}))["items"] == q["items"]
+    await api.post(path, {"action": "undo"}, status=409)
+    q = await api.post(path, {"action": "play", "values": [ids[1]]})
+    assert [it["id"] for it in q["items"]] == ids[:1]
+    assert (await api.get("/state"))["track"]["title"] == "Gamma"
+    q = await api.post(path, {"action": "next", "values": refs[:1]})
+    assert [it["track"]["title"] for it in q["items"]] == ["Alpha", "Beta"]
+
+
+async def test_chat_playlist_ohne_wiedergabe(api):
+    reply = await api.post("/dj/ask", {"text": "Mach eine Playlist für Testband"})
+    assert reply["actions"][0]["action"] == "create_playlist"
+    playlist = await api.get("/playlists/" + seg(reply["actions"][0]["name"]))
+    assert playlist["tracks"]
+    assert (await api.get("/state"))["state"] == "stopped"
+    await api.call("DELETE", "/dj/ask")
+
+
+async def test_radio_mit_starttitel(api):
+    track = await file_track(api, "Beta")
+    await api.post("/play", {"ref": track["ref"], "when": "radio"})
+    state = await api.wait_state(lambda st: st["state"] == "playing")
+    assert state["dj_mode"] and state["track"]["title"] == "Beta"
+    await api.post("/player/mode", {"dj_mode": False})

@@ -1,11 +1,23 @@
 #!/bin/bash
-# Baut aus dem SwiftPM-Release-Binary DjQwen.app (idempotent, ohne Netz).
+# Baut aus dem SwiftPM-Release-Binary DjQwen.app mit eingebettetem Kern.
 # Icons werden bei Bedarf aus Assets/musikbot-pink-mac.svg neu gerastert
 # (sips + iconutil). Baer-Sprites liegen bereits in Sources/DjQwen/Resources
 # (baer_*.png, aus djqwen/baer_assets) und landen im Ressourcen-Bundle.
 # Ergebnis: build/DjQwen.app, ad-hoc signiert (oder mit $SIGN_IDENTITY).
 set -euo pipefail
 cd "$(dirname "$0")"
+
+# shellcheck source=package/version.sh
+source package/version.sh
+CORE="${DJQWEN_CORE_OUT:-$PWD/build/core}/djqwen-core"
+if [ "${1:-}" != --dev ]; then
+    if [ "${1:-}" != --reuse-core ]; then
+        bash package/build-core.sh
+    fi
+    for tool in djqwen-core ffmpeg ffprobe; do
+        [ -x "$CORE/$tool" ] || { echo "Fehlendes Programm: $CORE/$tool" >&2; exit 1; }
+    done
+fi
 
 LOGO=Assets/musikbot-pink-mac.svg
 RES=Sources/DjQwen/Resources
@@ -67,11 +79,14 @@ cp "$BIN/DjQwen" "$APP/Contents/MacOS/DjQwen"
 if [ -d "$BIN/DjQwen_DjQwen.bundle" ]; then
     cp -R "$BIN/DjQwen_DjQwen.bundle" "$APP/Contents/Resources/"
 else
-    echo "WARNUNG: DjQwen_DjQwen.bundle fehlt – Icons/Baer fehlen in der App." >&2
+    echo "DjQwen_DjQwen.bundle fehlt." >&2; exit 1 >&2
 fi
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+if [ "${1:-}" != --dev ]; then
+    ditto "$CORE" "$APP/Contents/Resources/core"
+fi
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -81,8 +96,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<key>CFBundleIdentifier</key><string>com.gho.djqwen</string>
 	<key>CFBundleExecutable</key><string>DjQwen</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.2.0</string>
-	<key>CFBundleVersion</key><string>2</string>
+	<key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
+	<key>CFBundleVersion</key><string>$APP_BUILD</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.music</string>
 	<key>NSHumanReadableCopyright</key><string>DjQwen</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -101,5 +116,23 @@ PLIST
 # Signieren: ad-hoc (Standard) oder mit Entwickler-ID ($SIGN_IDENTITY).
 # Hinweis: Bei ad-hoc-Signatur fragt der Schluesselbund nach jedem Neubau einmal
 # nach, ob DjQwen auf die gespeicherten Schluessel zugreifen darf.
-codesign -s "${SIGN_IDENTITY:--}" --force --deep "$APP"
+identity="${SIGN_IDENTITY:--}"
+sign() {
+    if [ "$identity" = "-" ]; then
+        codesign --force --sign - "$1"
+    else
+        codesign --force --timestamp --options runtime --sign "$identity" "$1"
+    fi
+}
+if [ "${1:-}" != --dev ]; then
+    # Eingebettete Programme und Bibliotheken vor dem äußeren App-Bundle signieren.
+    while IFS= read -r -d '' path; do
+        if file -b "$path" | grep -q 'Mach-O'; then sign "$path"; fi
+    done < <(find "$APP/Contents/Resources/core" -type f -print0)
+fi
+sign "$APP"
+codesign --verify --deep --strict "$APP"
+if [ "${1:-}" != --dev ]; then
+    python3 ../ci/package_smoke.py "$APP/Contents/Resources/core/djqwen-core" "$APP_VERSION"
+fi
 echo "Fertig: $APP"

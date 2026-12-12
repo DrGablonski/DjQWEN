@@ -150,6 +150,10 @@ def _to_track(item: Any, settings: JellyfinSettings | None = None) -> Track | No
     genres = tuple(str(g) for g in (item.get("Genres") or []) if g)
     year = item.get("ProductionYear")
     extra: dict[str, Any] = {"item_type": itype}
+    for field, attr in (("Bpm", "bpm"), ("BPM", "bpm"), ("Energy", "energy"),
+                        ("MusicalKey", "key"), ("InitialKey", "key")):
+        if isinstance(item.get(field), (str, int, float)):
+            extra[attr] = str(item[field])
     if item.get("AlbumId"):
         extra["album_id"] = str(item["AlbumId"])
     if item.get("PrimaryImageTag"):

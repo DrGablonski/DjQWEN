@@ -41,6 +41,8 @@ class HistoryView(Protocol):
 class StatsView(Protocol):
     """Aggregierte Hoerstatistik fuer DJ-Gedaechtnis und Moderation."""
 
+    def liked_refs(self) -> set[str]: ...
+
     def artist_plays(self, artist: str) -> int:
         """Wie oft dieser Interpret schon lief."""
         ...
@@ -61,6 +63,8 @@ class PlayerCommands(Protocol):
     async def play(self, track: Track, when: str = "now") -> None:
         """Titel abspielen. ``when``: "now" | "next" | "end"."""
         ...
+
+    async def create_playlist(self, name: str, tracks: list[Track]) -> None: ...
 
     async def queue_clear(self) -> int:
         """Warteschlange leeren, Anzahl entfernter Eintraege."""

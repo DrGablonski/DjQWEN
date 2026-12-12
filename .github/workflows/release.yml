@@ -1,0 +1,36 @@
+name: Mac-App bauen
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Version prüfen
+        run: |
+          source macapp/package/version.sh
+          if [[ "$GITHUB_REF_TYPE" = tag && "$GITHUB_REF_NAME" != "v$APP_VERSION" ]]; then
+            echo "Tag passt nicht zur Version in pyproject.toml." >&2
+            exit 1
+          fi
+      - name: Tests und Paketprüfung
+        run: ci/run.sh --fail-fast py-lint py-unit py-e2e mac-build swift-e2e pack
+      - name: App bauen, lokal signieren und prüfen
+        run: |
+          bash macapp/bundle.sh --reuse-core
+          ditto -c -k --keepParent macapp/build/DjQwen.app DjQwen-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DjQwen-macOS
+          path: DjQwen-macOS.zip
+          if-no-files-found: error
+          compression-level: 0

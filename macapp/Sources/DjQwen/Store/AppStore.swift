@@ -152,6 +152,7 @@ final class AppStore {
         events = nil
         api = nil
         liveConnected = false
+        undoIDs = nil
         if playState == .playing { freezePosition() }
         playState = .stopped
         syncSystem()
@@ -365,13 +366,15 @@ final class AppStore {
     func play(_ track: Track, when: APIClient.When) {
         let label: String
         switch when {
-        case .now: label = "Spielt jetzt"
+        case .now: label = "Wiedergabe angefordert"
+        case .radio: label = "Starttitel für den DJ"
         case .next: label = "Als Nächstes"
         case .end: label = "Hinten angestellt"
         }
         runVoid({ api in
             _ = try await api.play(ref: track.ref, when: when)
         }, then: { [weak self] in
+            if when == .radio { BaerReactions.shared.wish() }
             self?.showToast("\(label): \(track.displayLine)", error: false)
         })
     }
@@ -380,32 +383,45 @@ final class AppStore {
         runVoid { _ = try await $0.play(query: query, when: when) }
     }
 
-    /// Mehrere Titel: erster je nach Modus, Rest hinten an (Reihenfolge bleibt).
+    private(set) var favorites: [Track] = []
+    private var undoIDs: [String]?
+    var canUndoQueue: Bool { undoIDs == queue.items.map(\.id) }
+
+    func startRadio(_ query: String) {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { focusSearch(); return }
+        runVoid({ api in
+            _ = try await api.play(query: clean, when: .radio)
+            BaerReactions.shared.wish()
+        })
+    }
+
+    private func editQueue(_ action: String, _ values: [String], success: String? = nil) {
+        runVoid({ api in
+            let updated = try await api.editQueue(action, values)
+            self.queue = updated
+            self.undoIDs = action == "remove" ? updated.items.map(\.id) : nil
+            if let success { self.showToast(success, error: false) }
+        })
+    }
+
     func playAll(_ tracks: [Track], shuffled: Bool = false) {
-        let list = shuffled ? tracks.shuffled() : tracks
-        guard let first = list.first else { return }
-        runVoid { api in
-            _ = try await api.play(ref: first.ref, when: .now)
-            for t in list.dropFirst() {
-                _ = try await api.play(ref: t.ref, when: .end)
-            }
-        }
+        guard !tracks.isEmpty else { return }
+        editQueue("replace", (shuffled ? tracks.shuffled() : tracks).map(\.ref))
     }
 
-    func enqueueAll(_ tracks: [Track]) {
-        runVoid { api in
-            for t in tracks { _ = try await api.play(ref: t.ref, when: .end) }
-        }
-        showToast("\(tracks.count) Titel hinten angestellt", error: false)
+    func enqueueAll(_ tracks: [Track], next: Bool = false) {
+        guard !tracks.isEmpty else { return }
+        editQueue(next ? "next" : "end", tracks.map(\.ref), success: "\(tracks.count) Titel übernommen")
     }
 
-    func removeFromQueue(_ item: QueueItem) {
-        queue.items.removeAll { $0.id == item.id }
-        guard let api else { return }
-        Task {
-            do { queue = try await api.removeFromQueue(item.id) } catch { report(error); refreshState() }
-        }
+    func playQueued(_ item: QueueItem) { editQueue("play", [item.id]) }
+    func undoQueue() { if canUndoQueue { editQueue("undo", []) } }
+    func removeQueued(_ items: [QueueItem]) {
+        if !items.isEmpty { editQueue("remove", items.map(\.id)) }
     }
+
+    func removeFromQueue(_ item: QueueItem) { removeQueued([item]) }
 
     /// Verschieben aus `List.onMove` (IndexSet + Ziel im Vorher-Index).
     func moveQueue(from source: IndexSet, to destination: Int) {
@@ -420,12 +436,25 @@ final class AppStore {
         }
     }
 
-    func clearQueue() {
-        queue.items.removeAll()
-        guard let api else { return }
-        Task {
-            do { queue = try await api.clearQueue() } catch { report(error); refreshState() }
-        }
+    func clearQueue() { removeQueued(queue.items) }
+
+    func like(_ track: Track) {
+        let liked = favorites.contains { $0.ref == track.ref }
+        runVoid({ api in
+            if liked {
+                try await api.removeFromPlaylist("Favoriten", ref: track.ref)
+            } else {
+                if !self.localPlaylists.contains(where: { $0.name == "Favoriten" }) {
+                    try await api.createPlaylist("Favoriten")
+                }
+                try await api.addToPlaylist("Favoriten", ref: track.ref)
+            }
+        }, then: {
+            self.refreshPlaylists()
+            self.bumpRevision()
+            if !liked { BaerReactions.shared.like() }
+            self.showToast(liked ? "Aus Favoriten entfernt" : "In Favoriten gespeichert", error: false)
+        })
     }
 
     // MARK: - Playlists
@@ -433,7 +462,14 @@ final class AppStore {
     func refreshPlaylists() {
         guard let api else { return }
         Task {
-            do { localPlaylists = try await api.playlists().items } catch { /* still: Liste bleibt */ }
+            do {
+                localPlaylists = try await api.playlists().items
+                if localPlaylists.contains(where: { $0.name == "Favoriten" }) {
+                    favorites = try await api.playlist("Favoriten").tracks
+                } else {
+                    favorites = []
+                }
+            } catch { report(error) }
         }
     }
 
@@ -511,6 +547,13 @@ final class AppStore {
             defer { chatBusy = false }
             do {
                 let r = try await api.ask(clean)
+                if r.actions.contains(where: { $0.objectValue?["action"]?.stringValue == "create_playlist" }) {
+                    refreshPlaylists()
+                    bumpRevision()
+                }
+                if r.actions.contains(where: { $0.objectValue?["action"]?.stringValue == "play" }) {
+                    BaerReactions.shared.wish()
+                }
                 let actions = r.actions.compactMap(Self.describeAction)
                 if !r.reply.isEmpty || !actions.isEmpty {
                     if chat.last?.role == .assistant, chat.last?.text == r.reply {
@@ -525,7 +568,18 @@ final class AppStore {
         }
     }
 
-    func clearChat() { chat.removeAll() }
+    func clearChat() {
+        guard !chatBusy else { return }
+        guard let api else { chat.removeAll(); return }
+        chatBusy = true
+        Task {
+            defer { chatBusy = false }
+            do {
+                try await api.clearChat()
+                chat.removeAll()
+            } catch { report(error) }
+        }
+    }
 
     /// Aktion aus `/dj/ask` als kurze Zeile ("play: Daft Punk – One More Time").
     private static func describeAction(_ a: JSONValue) -> String? {

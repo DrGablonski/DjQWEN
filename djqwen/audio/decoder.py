@@ -176,6 +176,8 @@ class Decoder:
         except (*_AV_ERRORS, ValueError) as exc:
             if _INVALID_DATA is not None and isinstance(exc, _INVALID_DATA):
                 self.bad_packets += 1
+                if self.bad_packets > 200:
+                    raise MediaError("Zu viele defekte Audiopakete") from exc
                 return []
             if packet is None:
                 return []

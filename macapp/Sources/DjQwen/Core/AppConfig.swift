@@ -3,6 +3,10 @@ import Foundation
 /// Lokale App-Einstellungen (UserDefaults) – Pfade/Port des Kerns, Jellyfin-URL,
 /// LLM-Profile. Geheimnisse liegen NICHT hier, sondern im Schluesselbund (Keychain).
 /// Umgebungsvariablen DJQWEN_PYTHON / DJQWEN_REPO / DJQWEN_PORT ueberschreiben (Entwicklung).
+///
+/// Kern-Auswahl (Vorrangreihenfolge): eigener Interpreter (Env/Einstellung) >
+/// gebuendelter Kern in der App (Contents/Resources/core) > Entwickler-Default
+/// (~/DjQwen/.venv). Siehe SidecarManager.
 enum AppConfig {
     enum Key {
         static let python = "core.python"
@@ -38,10 +42,52 @@ enum AppConfig {
         return defaultRepo
     }
 
+    /// Der tatsächlich verwendete Interpreter oder Kern – inklusive des
+    /// gebuendelten Kerns, damit Einstellungen und SidecarManager dasselbe zeigen.
     static var pythonPath: String {
         if let e = env["DJQWEN_PYTHON"], !e.isEmpty { return e }
         if let s = defaults.string(forKey: Key.python), !s.isEmpty { return expand(s) }
+        if !hasCoreOverride, let bundled = bundledCoreExecutable { return bundled }
         return defaultPython
+    }
+
+    // MARK: Gebuendelter Kern (eingebettete App)
+
+    /// Ordner des PyInstaller-Onedir-Bundles unter Contents/Resources/core
+    /// (`djqwen-core`, `_internal/`, ffmpeg, voices/, Lizenzen.txt). nil, wenn die
+    /// App nicht gebuendelt wurde (SwiftPM-Build, `swift run`, Entwickler-Start).
+    static var bundledCoreDirectory: URL? {
+        guard let res = Bundle.main.resourceURL else { return nil }
+        let dir = res.appendingPathComponent("core", isDirectory: true)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir),
+              isDir.boolValue else { return nil }
+        return dir
+    }
+
+    /// Ausfuehrbare Binary des gebuendelten Kerns, falls vorhanden.
+    static var bundledCoreExecutable: String? {
+        guard let dir = bundledCoreDirectory else { return nil }
+        let exe = dir.appendingPathComponent("djqwen-core").path
+        return FileManager.default.isExecutableFile(atPath: exe) ? exe : nil
+    }
+
+    /// Gebuendelte Piper-Stimme (build-core.sh legt `voices/` in den Kern-Ordner).
+    static var bundledVoicePath: String? {
+        guard let dir = bundledCoreDirectory else { return nil }
+        let voice = dir.appendingPathComponent("voices/de_DE-thorsten-medium.onnx").path
+        return FileManager.default.fileExists(atPath: voice) ? voice : nil
+    }
+
+    /// Hat der Nutzer/Entwickler einen eigenen Interpreter gewaehlt (Env oder
+    /// Einstellungen)? Dann gilt der bisherige Weg `python -m djqwen`, auch wenn
+    /// ein gebuendelter Kern in der App liegt.
+    static var hasCoreOverride: Bool {
+        if let e = env["DJQWEN_REPO"], !e.isEmpty { return true }
+        if let s = defaults.string(forKey: Key.repo), !s.isEmpty { return true }
+        if let e = env["DJQWEN_PYTHON"], !e.isEmpty { return true }
+        if let s = defaults.string(forKey: Key.python), !s.isEmpty { return true }
+        return false
     }
 
     static var port: Int {

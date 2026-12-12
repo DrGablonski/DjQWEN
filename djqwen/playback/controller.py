@@ -79,6 +79,9 @@ class PlayerController:
         self.settings = settings or ControllerSettings()
         self.queue = PlayQueue(history_limit=self.settings.history_limit)
         self.dj_mode = False
+        self._radio_epoch = 0
+        self._radio_requests: set[asyncio.Task] = set()
+        self._undo: tuple[list[QueueItem], list[str]] | None = None
         self._state = PlayState.STOPPED
         self._current: QueueItem | None = None
         self._current_deck: int | None = None
@@ -115,6 +118,7 @@ class PlayerController:
 
     async def close(self) -> None:
         self._closed = True
+        self._invalidate_radio()
         self._gen += 1
         tasks = list(self._tasks) + [t for t in (self._ticker, self._refill) if t is not None]
         for t in tasks:
@@ -184,13 +188,47 @@ class PlayerController:
         return float(self._current.track.duration or 0.0)
 
     # ------------------------------------------------------------ Befehle (API §3)
-    async def play_now(self, track: Track) -> QueueItem:
+    async def play_now(self, track: Track, *, radio: bool = False) -> QueueItem:
         self._ensure_loop()
+        self._invalidate_radio()
+        if radio:
+            self.dj_mode = True
         item = QueueItem(track=track, origin="user")
         self._user_switch()
         self._retire_current()
         await self._start_item(item, narrate=False)
         return item
+
+    async def play_queued(self, item: QueueItem) -> None:
+        self._invalidate_radio()
+        self._user_switch()
+        self._retire_current()
+        await self._start_item(item, narrate=False)
+
+    async def edit_queue(self, action: str, values: list[str], tracks: list[Track]) -> None:
+        """Vor jeder Aenderung die komplette Auswahl pruefen. Undo gilt nur bis zum Titelwechsel."""
+        before = list(self.queue.upcoming)
+        ids = [it.id for it in before]
+        if action == "undo":
+            if self._undo is None or ids != self._undo[1]:
+                raise ValueError("Die Warteschlange hat sich inzwischen geändert.")
+            self.queue.clear()
+            self.queue.add_items(self._undo[0])
+            self._undo = None
+        elif action == "remove":
+            if not set(values).issubset(ids):
+                raise ValueError("Ein Titel ist nicht mehr in der Warteschlange.")
+            for key in values:
+                self.queue.remove(key)
+            self._undo = before, [it.id for it in self.queue.upcoming]
+        elif action == "replace":
+            self.queue.clear()
+            self.queue.add(tracks[1:])
+            await self.play_now(tracks[0])
+            return
+        else:
+            self.queue.add(tracks, index=0 if action == "next" else None)
+        await self._queue_changed(autoplay=action in ("next", "end"))
 
     async def play_next(self, track: Track) -> QueueItem:
         self._ensure_loop()
@@ -239,7 +277,10 @@ class PlayerController:
             return
         item = self.queue.peek_next(self._current, auto=False)
         if item is None and self.dj_mode:
+            epoch = self._radio_epoch
             await self._dj_refill()
+            if epoch != self._radio_epoch:
+                return
             item = self.queue.peek_next(self._current, auto=False)
         if item is None:
             await self.stop()
@@ -289,6 +330,7 @@ class PlayerController:
 
     async def stop(self) -> None:
         self._ensure_loop()
+        self._invalidate_radio()
         self._gen += 1
         self._user_switch()
         self._cancel_prep()
@@ -324,14 +366,22 @@ class PlayerController:
         await self._queue_changed(emit=False)
         self._emit_state()
 
+    def _invalidate_radio(self) -> None:
+        self._radio_epoch += 1
+        self._undo = None
+        # Nur die Suche abbrechen, nie einen schon laufenden Deckwechsel.
+        for request in self._radio_requests:
+            request.cancel()
+        self._refill = None
+
     async def set_dj_mode(self, on: bool) -> None:
         self._ensure_loop()
+        if not on:
+            self._invalidate_radio()
         self.dj_mode = bool(on)
         self._emit_state()
         if self.dj_mode:
             if self._state == PlayState.STOPPED and self._current is None:
-                if not self.queue.upcoming:
-                    await self._dj_refill()
                 await self._play_from_stopped()
             else:
                 self._maybe_refill()
@@ -360,8 +410,13 @@ class PlayerController:
     async def _play_from_stopped(self) -> None:
         item = self.queue.peek_next(None, auto=False)
         if item is None and self.dj_mode:
+            epoch = self._radio_epoch
             await self._dj_refill()
+            if epoch != self._radio_epoch or self._current is not None:
+                return
             item = self.queue.peek_next(None, auto=False)
+            if item is None:
+                self._emit("error", where="dj", message="Bitte zuerst einen Titel oder Interpreten auswählen.")
         if item is None:
             return
         await self._start_item(item, narrate=self.settings.narrate_on_start)
@@ -371,6 +426,7 @@ class PlayerController:
         """``item`` jetzt spielen (Materialisieren -> engine.load). Fehler -> naechster Titel."""
         self._gen += 1
         gen = self._gen
+        self._undo = None
         self._cancel_prep()
         failures = 0
         prev_track = self.queue.history[-1].track if self.queue.history else None
@@ -680,19 +736,26 @@ class PlayerController:
             await self._play_from_stopped()
 
     async def _dj_refill(self) -> int:
-        if self.next_provider is None:
+        if self.next_provider is None or not self.dj_mode:
             return 0
+        epoch = self._radio_epoch
         cur = self._current.track if self._current else None
+        request = asyncio.create_task(self.next_provider.next_tracks(
+            self.queue.history_tracks(50), cur, self.settings.dj_batch))
+        self._radio_requests.add(request)
         try:
-            tracks = await asyncio.wait_for(
-                self.next_provider.next_tracks(self.queue.history_tracks(50), cur,
-                                               self.settings.dj_batch),
-                timeout=self.settings.dj_timeout)
+            tracks = await asyncio.wait_for(request, timeout=self.settings.dj_timeout)
         except asyncio.CancelledError:
+            if epoch != self._radio_epoch and not asyncio.current_task().cancelling():
+                return 0
             raise
         except Exception as exc:  # noqa: BLE001
             log.warning("DJ-Nachschub fehlgeschlagen: %s", exc)
             self._emit("error", message=f"DJ-Nachschub fehlgeschlagen: {exc}", where="dj")
+            return 0
+        finally:
+            self._radio_requests.discard(request)
+        if self._closed or not self.dj_mode or epoch != self._radio_epoch:
             return 0
         known = {str(it.track.ref) for it in self.queue.upcoming}
         if cur is not None:

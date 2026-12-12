@@ -159,3 +159,84 @@ async def test_rule_unknown():
 def test_askresult_as_dict():
     from djqwen.dj.assistant import AskResult
     assert AskResult("hi", [{"action": "x"}]).as_dict() == {"reply": "hi", "actions": [{"action": "x"}]}
+
+
+async def test_playlist_saves_unique_tracks_without_playing():
+    class Commands(FakeCommands):
+        async def create_playlist(self, name, tracks):
+            self.calls.append((name, tracks))
+
+    cmds = Commands()
+    a = Assistant(commands=cmds, search=_search([_t("A"), _t("A"), _t("B")]))
+    result = await a.ask("Mach eine Playlist für den Sommerabend")
+    assert cmds.calls == [("Sommerabend", [_t("A"), _t("B")])]
+    assert result["actions"] == [{"action": "create_playlist", "name": "Sommerabend", "count": 2}]
+    a.search = _search([])
+    assert not (await a.ask("Erstelle Playlist Test"))["actions"]
+    assert len(cmds.calls) == 1
+
+
+async def test_follow_up_plays_second_result_only_on_request():
+    cmds = FakeCommands()
+    a = Assistant(commands=cmds, search=_search([_t("A"), _t("B")]))
+    for question in ("Hallo, was kannst du?", "Spiel nichts", "Ist die Warteschlange leer?"):
+        assert not (await a.ask(question))["actions"]
+    assert "2. B" in (await a.ask("Suche Jazz"))["reply"]
+    await a.ask("Spiel den zweiten")
+    await a.ask("Spiel den dritten")
+    await a.clear_context()
+    await a.ask("Spiel den ersten")
+    assert cmds.calls == [("play", "file:B", "now")]
+
+
+async def test_current_track_and_more_use_nested_snapshot():
+    cmds = FakeCommands()
+    cmds._now = {"track": _t("Lied", "Band").to_json(), "position": 32}
+    a = Assistant(commands=cmds, search=_search([_t("Lied", "Band"), _t("Neu")]))
+    reply = (await a.ask("Was läuft da gerade?"))["reply"]
+    assert "Lied" in reply and "Band" in reply
+    await a.ask("Mehr wie dieser Song")
+    assert cmds.calls == [("play", "file:Neu", "end")]
+
+
+async def test_mood_and_unreachable_llm_use_rules():
+    class Offline:
+        available = True
+
+        async def complete(self, *args, **kwargs):
+            return LlmReply(ok=False)
+
+    async def search(query, limit):
+        return [_t(query)]
+
+    cmds = FakeCommands()
+    a = Assistant(commands=cmds, search=search, llm=Offline())
+    await a.ask("Spiel was Entspanntes zum Kochen")
+    assert cmds.calls == [("play", "file:Chillout", "now")]
+
+
+async def test_llm_receives_recent_dialog_and_no_play_for_questions():
+    class Llm(ToolCallingLlm):
+        async def complete(self, messages, **kwargs):
+            self.messages = messages
+            return await super().complete(messages, **kwargs)
+
+    cmds = FakeCommands()
+    llm = Llm([("play", {"query": "Jazz"})])
+    a = Assistant(commands=cmds, search=_search([_t("Titel")]), llm=llm)
+    await a.ask("Was läuft?")
+    await a.ask("Und wer singt da?")
+    assert not cmds.calls
+    assert any("Aktiv" in m["content"] for m in llm.messages)
+    assert any(m["content"] == "Was läuft?" for m in llm.messages)
+
+
+async def test_more_with_tempo():
+    cmds = FakeCommands()
+    seed, slow, fast = _t("Start"), _t("Ruhig"), _t("Schnell")
+    for song, bpm in ((seed, 100), (slow, 88), (fast, 124)):
+        song.extra["bpm"] = bpm
+    cmds._now = {"track": seed.to_json()}
+    assistant = Assistant(commands=cmds, search=_search([slow, fast]))
+    await assistant.ask("Mehr davon, aber etwas schneller")
+    assert cmds.calls == [("play", "file:Schnell", "end")]

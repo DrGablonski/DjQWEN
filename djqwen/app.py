@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import threading
 import time
 from dataclasses import dataclass
@@ -81,6 +82,15 @@ class _NowPlaying:
     last_report: float = 0.0
 
 
+def youtube_health(cfg: Config) -> dict[str, Any]:
+    if not cfg.youtube_enabled:
+        return _health(None, "deaktiviert")
+    missing = [name for name in ("ffmpeg", "ffprobe") if not shutil.which(name)]
+    if missing:
+        return _health(False, "Für Downloads fehlt " + ", ".join(missing) + ". Bitte FFmpeg installieren.")
+    return _health(True, "FFmpeg und FFprobe verfügbar")
+
+
 def queue_item_from_json(d: dict) -> QueueItem:
     return QueueItem(track=Track.from_json(d["track"]), id=str(d.get("id") or ""),
                      origin=str(d.get("origin") or "user"),
@@ -123,7 +133,8 @@ class Core:
         # Laufzeit
         self.health: dict[str, dict[str, Any]] = {
             "audio": _health(None, "startet"), "jellyfin": _health(None, "startet"),
-            "llm": _health(None, "startet"), "tts": _health(None, "startet")}
+            "llm": _health(None, "startet"), "tts": _health(None, "startet"),
+            "youtube": _health(None, "startet")}
         self._bpm: float | None = None
         self._cache_bytes = 0
         self._tasks: set[asyncio.Task] = set()
@@ -185,7 +196,7 @@ class Core:
                                    settings=cfg.radio_settings())
         self.commands = CoreCommands(self)
         self.assistant = Assistant(commands=self.commands, search=self.search_flat,
-                                   history=history_view, llm=self.llm,
+                                   history=history_view, llm=self.llm, radio=self.radio,
                                    settings=cfg.assistant_settings())
 
         # Audio
@@ -474,6 +485,7 @@ class Core:
         new = dict(self.health)
         new["audio"] = self._audio_health()
         new["tts"] = self._tts_health()
+        new["youtube"] = youtube_health(self.config)
         return self._set_health(new)
 
     def _audio_health(self) -> dict[str, Any]:
@@ -503,6 +515,7 @@ class Core:
         new = dict(self.health)
         new["audio"] = self._audio_health()
         new["tts"] = self._tts_health()
+        new["youtube"] = youtube_health(self.config)
         if self.jellyfin_client is None:
             new["jellyfin"] = _health(None, "nicht konfiguriert")
         else:
@@ -731,8 +744,8 @@ class Core:
 
     async def play(self, *, ref: str | None = None, query: str | None = None,
                    when: str = "now") -> QueueItem:
-        if when not in ("now", "next", "end"):
-            raise CoreError("when muss now, next oder end sein", "bad_request")
+        if when not in ("now", "next", "end", "radio"):
+            raise CoreError("when muss now, next, end oder radio sein", "bad_request")
         if ref:
             track = await self.lookup_ref(ref)
         elif query and query.strip():
@@ -752,9 +765,9 @@ class Core:
             self.db.save_track(track)
         except Exception:  # noqa: BLE001
             log.exception("Track nicht gespeichert")
-        if when == "now":
+        if when in ("now", "radio"):
             self._mark_cut()
-            coro = ctl.play_now(track)
+            coro = ctl.play_now(track, radio=when == "radio")
         elif when == "next":
             coro = ctl.play_next(track)
         else:
@@ -778,11 +791,11 @@ class Core:
 
     # ---------------------------------------------------------------- Suche
     async def search(self, query: str, source: str = "all",
-                     limit: int = 20) -> dict[str, list[Track]]:
+                     limit: int = 20, *, failed: list[str] | None = None) -> dict[str, list[Track]]:
         assert self.resolver is not None
         limit = max(1, min(100, int(limit)))
         if source == "all":
-            res = await self.resolver.search_all(query, limit)
+            res = await self.resolver.search_all(query, limit, failed=failed)
         else:
             try:
                 kind = SourceKind(source)
@@ -794,8 +807,12 @@ class Core:
                 try:
                     res[kind.value] = list(await src.search(query, limit))  # type: ignore[attr-defined]
                 except MediaError as exc:
+                    if failed is not None:
+                        failed.append(source)
                     log.info("Suche in %s fehlgeschlagen: %s", source, exc)
                 except Exception:  # noqa: BLE001
+                    if failed is not None:
+                        failed.append(source)
                     log.exception("Suche in %s fehlgeschlagen", source)
         res.setdefault("jellyfin", [])
         res.setdefault("youtube", [])
@@ -806,13 +823,20 @@ class Core:
             self._spawn(asyncio.to_thread(self._save_tracks, tracks))
         return res
 
+    async def remember_collection(self, tracks: list[Track]) -> None:
+        """Geladene Alben und Playlists beim Abspielen nicht erneut Titel fuer Titel abrufen."""
+        try:
+            await asyncio.to_thread(self._save_tracks, tracks)
+        except Exception:  # noqa: BLE001
+            log.exception("Sammlung konnte nicht lokal gespeichert werden")
+
     def _save_tracks(self, tracks: list[Track]) -> None:
         assert self.db is not None
         for t in tracks:
             self.db.save_track(t)
 
     async def search_flat(self, query: str, limit: int = 10) -> list[Track]:
-        """``SearchFn`` fuer Radio/Assistant: Jellyfin vor YouTube vor Dateien."""
+        """``SearchFn`` fuer Radio/Assistant: Jellyfin vor Dateien vor YouTube."""
         res = await self.search(query, "all", limit)
         out: list[Track] = []
         for key in ("jellyfin", "file", "youtube"):
@@ -820,6 +844,34 @@ class Core:
         return out[:limit]
 
     # ---------------------------------------------------------------- Queue
+    async def edit_queue(self, action: str, values: list[str]) -> None:
+        ctl = self.controller
+        assert ctl is not None
+        if action == "play":
+            async def play_selected() -> None:
+                item = ctl.queue.get(values[0])
+                if item is None:
+                    raise CoreError("Titel nicht mehr in der Warteschlange", "not_found", 404)
+                self._mark_cut()
+                await ctl.play_queued(item)
+
+            await self.run_command(play_selected())
+            return
+        tracks = []
+        if action in ("replace", "next", "end"):
+            # Erst vollstaendig aufloesen, damit Fehler die alte Queue intakt lassen.
+            for ref in values:
+                tracks.append(await self.lookup_ref(ref))
+            if action == "replace":
+                self._mark_cut()
+        try:
+            if action in ("remove", "undo"):
+                await ctl.edit_queue(action, values, tracks)
+            else:
+                await self.run_command(ctl.edit_queue(action, values, tracks))
+        except ValueError as exc:
+            raise CoreError(str(exc), "queue_changed", 409) from None
+
     async def queue_remove(self, item_id: str) -> None:
         assert self.controller is not None
         if not await self.controller.remove(item_id):
@@ -873,6 +925,8 @@ class Core:
                 clean[key] = _coerce(val, RUNTIME_KEYS[key])
             except (TypeError, ValueError):
                 raise CoreError(f"Ungueltiger Wert fuer {key}", "bad_value") from None
+        if clean.get("moderation_style", "normal") not in ("normal", "ruhig", "energisch", "kurz"):
+            raise CoreError("Unbekannter Moderationsstil", "bad_value")
         if "moderation_every" in clean and clean["moderation_every"] < 1:
             raise CoreError("moderation_every muss >= 1 sein", "bad_value")
         if "crossfade_seconds" in clean and not 0 <= clean["crossfade_seconds"] <= 20:
@@ -893,6 +947,7 @@ class Core:
         if self.engine is not None:
             self.engine.settings.crossfade = max(0.0, cfg.crossfade_seconds)
         if self.moderator is not None:
+            self.moderator.settings.style = cfg.moderation_style
             self.moderator.settings.every_n_transitions = max(1, cfg.moderation_every)
         if self.controller is not None:
             self.controller.narrator = self.moderator if cfg.moderation_enabled else None
@@ -947,6 +1002,21 @@ class CoreCommands:
     async def play(self, track: Track, when: str = "now") -> None:
         await self.core.play_track(track, when if when in ("now", "next", "end") else "now")
 
+    async def create_playlist(self, name: str, tracks: list[Track]) -> None:
+        playlists = self.core.playlists
+        assert playlists is not None
+
+        def save() -> None:
+            info = playlists.create(name)
+            try:
+                for track in tracks:
+                    playlists.add(info.id, str(track.ref), track)
+            except Exception:
+                playlists.delete(info.id)
+                raise
+
+        await asyncio.to_thread(save)
+
     async def queue_clear(self) -> int:
         return await self.core.queue_clear()
 
@@ -979,7 +1049,10 @@ class CoreCommands:
         snap = self.core.snapshot()
         if snap.get("track") is None:
             return None
-        return {"track": snap["track"], "position": snap["position"],
+        track = snap["track"]
+        if self.core._bpm:
+            track["extra"].setdefault("bpm", self.core._bpm)
+        return {"track": track, "position": snap["position"],
                 "duration": snap["duration"], "state": snap["state"]}
 
     async def history(self, limit: int = 10) -> list[Track]:

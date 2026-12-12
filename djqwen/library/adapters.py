@@ -81,6 +81,12 @@ class StatsViewAdapter:
     def __init__(self, db: Database) -> None:
         self.db = db
 
+    def liked_refs(self) -> set[str]:
+        rows = self.db.query(
+            "SELECT ref FROM playlist_tracks JOIN playlists ON playlists.id = playlist_id "
+            "WHERE playlists.name = ?", ("Favoriten",))
+        return {str(row["ref"]) for row in rows}
+
     def artist_plays(self, artist: str) -> int:
         artist = (artist or "").strip()
         if not artist:

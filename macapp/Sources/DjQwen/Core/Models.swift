@@ -203,6 +203,7 @@ struct Health: Decodable, Sendable, Equatable {
     var audio = HealthStatus(ok: nil)
     var jellyfin = HealthStatus(ok: nil)
     var llm = HealthStatus(ok: nil)
+    var youtube = HealthStatus(ok: nil)
     var tts = HealthStatus(ok: nil)
 
     init() {}
@@ -212,12 +213,14 @@ struct Health: Decodable, Sendable, Equatable {
         audio = c.first(HealthStatus.self, "audio") ?? HealthStatus(ok: nil)
         jellyfin = c.first(HealthStatus.self, "jellyfin") ?? HealthStatus(ok: nil)
         llm = c.first(HealthStatus.self, "llm") ?? HealthStatus(ok: nil)
+        youtube = c.first(HealthStatus.self, "youtube") ?? HealthStatus(ok: nil)
         tts = c.first(HealthStatus.self, "tts") ?? HealthStatus(ok: nil)
     }
 
     var entries: [HealthEntry] {
         [HealthEntry(name: "Audio", status: audio),
          HealthEntry(name: "Jellyfin", status: jellyfin),
+         HealthEntry(name: "YouTube", status: youtube),
          HealthEntry(name: "LLM", status: llm),
          HealthEntry(name: "Stimme (TTS)", status: tts)]
     }
@@ -363,6 +366,8 @@ struct PlayResponse: Decodable, Sendable {
 struct SearchResults: Decodable, Sendable {
     var jellyfin: [Track]
     var youtube: [Track]
+    var file: [Track] = []
+    var failedSources: [String] = []
 
     init(jellyfin: [Track] = [], youtube: [Track] = []) {
         self.jellyfin = jellyfin
@@ -373,6 +378,8 @@ struct SearchResults: Decodable, Sendable {
         let c = try decoder.container(keyedBy: AnyKey.self)
         let r = (try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("results"))) ?? c
         jellyfin = r.first(LossyArray<Track>.self, "jellyfin")?.values ?? []
+        failedSources = c.first([String].self, "failed_sources") ?? []
+        file = r.first(LossyArray<Track>.self, "file")?.values ?? []
         youtube = r.first(LossyArray<Track>.self, "youtube")?.values ?? []
     }
 }

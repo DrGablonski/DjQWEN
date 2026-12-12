@@ -1,6 +1,6 @@
 [project]
 name = "djqwen"
-version = "0.0.1"
+version = "0.3.0"
 description = "DjQwen: KI-DJ als Mac-App – Jellyfin-Musik, yt-dlp-Cache und LLM-Moderation (abgeleitet von MusikBotMatrix, Autor: Lndr2501)"
 requires-python = ">=3.11"
 dependencies = [

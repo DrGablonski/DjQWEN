@@ -71,15 +71,26 @@ struct ArtistsView: View {
     @State private var filter = ""
 
     var body: some View {
-        LoadingView(id: "artists", load: { api in try await api.library("artists", limit: 1000).items }) { (artists: [BrowseItem]) in
-            let shown = filter.isEmpty ? artists
-                : artists.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+        PagedView(id: "artists", pageSize: 200, load: { api, limit, offset in
+            try await api.library("artists", limit: limit, offset: offset).items
+        }) { (page: PageState<BrowseItem>) in
+            let shown = filter.isEmpty ? page.items
+                : page.items.filter { $0.name.localizedCaseInsensitiveContains(filter) }
             VStack(spacing: 0) {
-                PageHeader("Künstler", subtitle: "\(artists.count) in Jellyfin") {
+                PageHeader("Künstler", subtitle: "\(page.items.count)\(page.hasMore ? "+" : "") in Jellyfin") {
                     PillField(prompt: "Filtern", text: $filter, symbol: "line.3.horizontal.decrease")
                         .frame(width: 220)
                 }
-                if artists.isEmpty {
+                if !filter.isEmpty && page.hasMore {
+                    HStack {
+                        Text("Der Filter sieht bisher nur \(page.items.count) geladene Künstler.")
+                            .foregroundStyle(.secondary)
+                        Button("Alle laden") { page.all() }.disabled(page.busy)
+                    }
+                    .font(.callout)
+                    .padding(.bottom, 6)
+                }
+                if page.items.isEmpty {
                     ContentUnavailableView("Keine Künstler", systemImage: "music.mic",
                                            description: Text("Ist Jellyfin verbunden? Siehe Einstellungen."))
                         .frame(maxHeight: .infinity)
@@ -93,6 +104,7 @@ struct ArtistsView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            PageFooter(state: page, automatic: filter.isEmpty)
                         }
                         .padding(.horizontal, Theme.pageInset - 10)
                         .padding(.bottom, 20)
@@ -107,15 +119,18 @@ struct ArtistDetailView: View {
     let artist: BrowseItem
 
     var body: some View {
-        LoadingView(id: "artist-\(artist.id)", load: { api in
-            try await api.library("albums", limit: 500,
+        PagedView(id: "artist-\(artist.id)", load: { api, limit, offset in
+            try await api.library("albums", limit: limit, offset: offset,
                                   extra: [URLQueryItem(name: "artist_id", value: artist.id)]).items
-        }) { (albums: [BrowseItem]) in
+        }) { (page: PageState<BrowseItem>) in
             ScrollView {
-                PageHeader(artist.name, subtitle: "\(albums.count) Alben")
-                AlbumGrid(albums: albums)
-                    .padding(.horizontal, Theme.pageInset)
-                    .padding(.bottom, 24)
+                LazyVStack(spacing: 0) {
+                    PageHeader(artist.name, subtitle: "\(page.items.count)\(page.hasMore ? "+" : "") Alben")
+                    AlbumGrid(albums: page.items)
+                        .padding(.horizontal, Theme.pageInset)
+                    PageFooter(state: page)
+                }
+                .padding(.bottom, 24)
             }
         }
         .navigationTitle(artist.name)
@@ -126,16 +141,21 @@ struct ArtistDetailView: View {
 
 struct AlbumsView: View {
     var body: some View {
-        LoadingView(id: "albums", load: { api in try await api.library("albums", limit: 1000).items }) { (albums: [BrowseItem]) in
+        PagedView(id: "albums", load: { api, limit, offset in
+            try await api.library("albums", limit: limit, offset: offset).items
+        }) { (page: PageState<BrowseItem>) in
             ScrollView {
-                PageHeader("Alben", subtitle: "\(albums.count) in Jellyfin")
-                if albums.isEmpty {
-                    ContentUnavailableView("Keine Alben", systemImage: "square.stack")
-                } else {
-                    AlbumGrid(albums: albums)
-                        .padding(.horizontal, Theme.pageInset)
-                        .padding(.bottom, 24)
+                LazyVStack(spacing: 0) {
+                    PageHeader("Alben", subtitle: "\(page.items.count)\(page.hasMore ? "+" : "") in Jellyfin")
+                    if page.items.isEmpty {
+                        ContentUnavailableView("Keine Alben", systemImage: "square.stack")
+                    } else {
+                        AlbumGrid(albums: page.items)
+                            .padding(.horizontal, Theme.pageInset)
+                        PageFooter(state: page)
+                    }
                 }
+                .padding(.bottom, 24)
             }
         }
     }
@@ -218,22 +238,25 @@ struct AlbumCard: View {
 
 struct JellyfinPlaylistsView: View {
     var body: some View {
-        LoadingView(id: "jf-playlists", load: { api in try await api.library("playlists").items }) { (lists: [BrowseItem]) in
+        PagedView(id: "jf-playlists", load: { api, limit, offset in
+            try await api.library("playlists", limit: limit, offset: offset).items
+        }) { (page: PageState<BrowseItem>) in
             VStack(spacing: 0) {
                 PageHeader("Playlists", subtitle: "aus Jellyfin")
-                if lists.isEmpty {
+                if page.items.isEmpty {
                     ContentUnavailableView("Keine Jellyfin-Playlists", systemImage: "music.note.list")
                         .frame(maxHeight: .infinity)
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(lists) { pl in
+                            ForEach(page.items) { pl in
                                 NavigationLink(value: LibraryRoute.jellyfinPlaylist(pl)) {
                                     BrowseRow(item: pl, symbol: "music.note.list",
                                               countLabel: pl.trackCount.map { "\($0) Titel" })
                                 }
                                 .buttonStyle(.plain)
                             }
+                            PageFooter(state: page)
                         }
                         .padding(.horizontal, Theme.pageInset - 10)
                         .padding(.bottom, 20)
@@ -250,32 +273,32 @@ struct RecentView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        LoadingView(id: "recent", load: { api in
-            try await api.get("/library/recent", query: [URLQueryItem(name: "limit", value: "100")],
+        PagedView(id: "recent", pageSize: 100, load: { api, limit, offset in
+            try await api.get("/library/recent", query: [URLQueryItem(name: "limit", value: String(limit)),
+                                                         URLQueryItem(name: "offset", value: String(offset))],
                               as: ListPayload<LibraryEntry>.self).items
-        }) { (entries: [LibraryEntry]) in
-            let albums: [BrowseItem] = entries.compactMap { if case .item(let i) = $0 { return i } else { return nil } }
-            let tracks: [Track] = entries.compactMap { if case .track(let t) = $0 { return t } else { return nil } }
+        }) { (page: PageState<LibraryEntry>) in
+            let albums: [BrowseItem] = page.items.compactMap { if case .item(let i) = $0 { return i } else { return nil } }
+            let tracks: [Track] = page.items.compactMap { if case .track(let t) = $0 { return t } else { return nil } }
             ScrollView {
-                PageHeader("Zuletzt hinzugefügt", subtitle: "neu in Jellyfin")
-                if entries.isEmpty {
-                    ContentUnavailableView("Nichts Neues", systemImage: "clock.badge")
-                }
-                if !albums.isEmpty {
-                    AlbumGrid(albums: albums)
-                        .padding(.horizontal, Theme.pageInset)
-                }
-                if !tracks.isEmpty {
-                    LazyVStack(spacing: 0) {
-                        ForEach(tracks) { t in
-                            TrackRow(track: t)
-                                .onTapGesture(count: 2) { store.play(t, when: .now) }
-                                .contextMenu { TrackMenuItems(track: t) }
-                        }
+                LazyVStack(spacing: 0) {
+                    PageHeader("Zuletzt hinzugefügt", subtitle: "neu in Jellyfin")
+                    if page.items.isEmpty {
+                        ContentUnavailableView("Nichts Neues", systemImage: "clock.badge")
                     }
-                    .padding(.horizontal, Theme.pageInset - 10)
-                    .padding(.vertical, 8)
+                    if !albums.isEmpty {
+                        AlbumGrid(albums: albums)
+                            .padding(.horizontal, Theme.pageInset)
+                    }
+                    ForEach(tracks) { t in
+                        TrackRow(track: t)
+                            .onTapGesture(count: 2) { store.play(t, when: .now) }
+                            .contextMenu { TrackMenuItems(track: t) }
+                            .padding(.horizontal, Theme.pageInset - 10)
+                    }
+                    PageFooter(state: page)
                 }
+                .padding(.bottom, 20)
             }
         }
     }

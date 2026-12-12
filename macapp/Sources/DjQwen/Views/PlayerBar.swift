@@ -129,7 +129,7 @@ struct DJToggle: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        Button { store.setDJMode(!store.djMode) } label: {
+        Button { DJStart.toggle(store) } label: {
             HStack(spacing: 5) {
                 Image(systemName: "music.mic").font(.system(size: 11, weight: .semibold))
                 Text("DJ").font(.system(size: 12, weight: .semibold))

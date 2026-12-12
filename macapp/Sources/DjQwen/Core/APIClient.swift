@@ -180,7 +180,7 @@ struct APIClient: Sendable {
         return try await send("POST", "/player/mode", body: body)
     }
 
-    enum When: String { case now, next, end }
+    enum When: String { case now, next, end, radio }
 
     func play(ref: String? = nil, query: String? = nil, when: When) async throws -> PlayResponse {
         var body: [String: JSONValue] = ["when": .string(when.rawValue)]
@@ -196,6 +196,12 @@ struct APIClient: Sendable {
             URLQueryItem(name: "q", value: q),
             URLQueryItem(name: "source", value: source),
             URLQueryItem(name: "limit", value: String(limit)),
+        ])
+    }
+
+    func editQueue(_ action: String, _ values: [String] = []) async throws -> QueueState {
+        try await send("POST", "/queue/edit", body: [
+            "action": .string(action), "values": .array(values.map(JSONValue.string))
         ])
     }
 
@@ -274,6 +280,10 @@ struct APIClient: Sendable {
     func stats() async throws -> JSONValue { try await get("/stats") }
 
     // MARK: DJ & Einstellungen
+
+    func clearChat() async throws {
+        try await fire("DELETE", "/dj/ask")
+    }
 
     func ask(_ text: String) async throws -> AskResponse {
         try await send("POST", "/dj/ask", body: ["text": .string(text)])

@@ -77,6 +77,8 @@ def test_model_json_nur_erweitern():
 
 # --------------------------------------------------------------------------- HTTP-API v1
 ROUTES = {
+    ("DELETE", "/api/v1/dj/ask"),
+    ("POST", "/api/v1/queue/edit"),
     ("GET", "/healthz"), ("GET", "/api/v1/events"),
     ("GET", "/api/v1/state"),
     ("POST", "/api/v1/player/seek"), ("POST", "/api/v1/player/volume"),

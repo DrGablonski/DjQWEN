@@ -49,7 +49,10 @@ struct MenuBarView: View {
 
             Divider()
 
-            Toggle(isOn: Binding(get: { store.djMode }, set: { store.setDJMode($0) })) {
+            Toggle(isOn: Binding(get: { store.djMode }, set: { _ in
+                DJStart.toggle(store)
+                if UIRouter.shared.sheet == .seed { showMain(nil) }
+            })) {
                 Label("DJ-Modus", systemImage: "music.mic")
             }
             .toggleStyle(.switch)

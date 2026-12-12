@@ -61,7 +61,7 @@ struct TrackCollectionView: View {
                     .foregroundStyle(.tertiary)
                 HStack(spacing: 10) {
                     Button { store.playAll(tracks) } label: {
-                        Label("Abspielen", systemImage: "play.fill")
+                        Label("Queue ersetzen", systemImage: "play.fill")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 18).padding(.vertical, 8)
@@ -69,7 +69,10 @@ struct TrackCollectionView: View {
                     }
                     .buttonStyle(PressStyle())
                     ghostButton("Zufällig", "shuffle") { store.playAll(tracks, shuffled: true) }
-                    ghostButton("Hinten anstellen", "text.append") { store.enqueueAll(tracks) }
+                    Menu("Anstellen") {
+                        Button("Als Nächstes") { store.enqueueAll(tracks, next: true) }
+                        Button("Hinten anstellen") { store.enqueueAll(tracks) }
+                    }.fixedSize()
                 }
                 .padding(.top, 4)
                 .disabled(tracks.isEmpty)

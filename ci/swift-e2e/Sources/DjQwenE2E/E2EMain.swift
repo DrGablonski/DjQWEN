@@ -119,6 +119,8 @@ struct DjQwenE2E {
         }
 
         await step("Suche (SearchResults) jellyfin + youtube") {
+            let files = try await api.search("Testband")
+            try expect(files.file.contains { $0.title == "Alpha" }, "Lokale Treffer fehlen")
             let r = try await api.search("Nightcall")
             try expect(r.jellyfin.map(\.ref) == ["jellyfin:t1"], "jellyfin \(r.jellyfin.map(\.ref))")
             let t = r.jellyfin[0]
@@ -143,6 +145,11 @@ struct DjQwenE2E {
                        "queue \(q.items.map(\.track.title))")
             try expect(q.items.allSatisfy { !$0.id.isEmpty && $0.origin == "user" && $0.addedAt > 0 },
                        "QueueItem-Felder")
+            let saved = q.items
+            q = try await api.editQueue("remove", saved.map(\.id))
+            try expect(q.items.isEmpty, "Mehrfachauswahl")
+            q = try await api.editQueue("undo")
+            try expect(q.items == saved, "Entfernen rückgängig")
             q = try await api.moveInQueue(q.items[1].id, to: 0)
             try expect(q.items.map(\.track.title) == ["Tech Noir", "Midnight City"], "move")
             q = try await api.removeFromQueue(q.items[0].id)

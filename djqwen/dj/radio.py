@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -47,14 +48,22 @@ class RadioSettings:
     llm_profile: str = ""
     llm_budget_s: float = 4.0
     top_for_llm: int = 6
+    like_bonus: float = 0.8
+    key_bonus: float = 0.25
 
 
 def _extra_num(track: Track, key: str) -> float | None:
     val = track.extra.get(key) if isinstance(track.extra, dict) else None
     try:
-        return float(val) if val is not None else None
-    except (TypeError, ValueError):
+        number = float(val)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _music_key(track: Track) -> str:
+    value = track.extra.get("key") or track.extra.get("musical_key")
+    return value.strip().casefold() if isinstance(value, str) else ""
 
 
 def _artist_key(name: str) -> str:
@@ -111,7 +120,7 @@ class RadioProvider:
         # Ohne Saat, aber mit Statistik: beliebte Interpreten als Saat nutzen.
         if not out and self.search is not None and self.stats is not None:
             try:
-                for artist, _ in self.stats.top_artists(5):
+                for artist, _ in await asyncio.to_thread(self.stats.top_artists, 5):
                     if artist:
                         await _collect(self.search, self.settings.search_weight * 0.7, artist)
             except Exception:  # noqa: BLE001
@@ -120,42 +129,44 @@ class RadioProvider:
 
     # ---------------------------------------------------------------- Scoring
     def _recent(self, history: list[Track],
-                current: Track | None) -> tuple[set[str], dict[str, int], set[str]]:
+                current: Track | None) -> tuple[set[str], dict[str, int]]:
         seq = ([current] if current is not None else []) + list(history)
-        seen_ids: set[str] = set()
         recent_artists: dict[str, int] = {}
         for i, t in enumerate(seq):
-            seen_ids.add(str(t.ref))
             ak = _artist_key(t.artist)
             if ak and i < self.settings.artist_avoid:
                 recent_artists[ak] = recent_artists.get(ak, 0) + 1
         hard_ids = {str(t.ref) for t in seq[: self.settings.recent_avoid]}
-        return hard_ids, recent_artists, seen_ids
+        return hard_ids, recent_artists
 
     def _score(self, cand: Track, weight: float, seed: Track | None,
                hard_ids: set[str], recent_artists: dict[str, int],
-               seen_ids: set[str]) -> float:
+               likes: set[str]) -> float:
         if str(cand.ref) in hard_ids:
             return float("-inf")
         if seed is not None and str(cand.ref) == str(seed.ref):
             return float("-inf")
-        s = weight
+        s = weight + (self.settings.like_bonus if str(cand.ref) in likes else 0.0)
         ak = _artist_key(cand.artist)
         if ak and ak in recent_artists:
             s -= self.settings.artist_penalty * recent_artists[ak]
         # Skip-Rate (aus Verlauf/Statistik), falls die HistoryView sie kennt.
         try:
-            s -= self.settings.skip_penalty * float(self.history.skip_rate(str(cand.ref)))
+            if self.history is not None:
+                s -= self.settings.skip_penalty * float(self.history.skip_rate(str(cand.ref)))
         except Exception:  # noqa: BLE001 – Methode optional/unbekannt
             log.debug("Skip-Rate nicht verfuegbar", exc_info=True)
         # Glatter Verlauf: BPM-/Energie-Abstand zur Saat.
         if seed is not None:
             sb, cb = _extra_num(seed, "bpm"), _extra_num(cand, "bpm")
-            if sb is not None and cb is not None:
+            if sb and cb and min(sb, cb) > 0:
                 s -= self.settings.bpm_penalty * abs(sb - cb)
             se, ce = _extra_num(seed, "energy"), _extra_num(cand, "energy")
-            if se is not None and ce is not None:
+            if se is not None and ce is not None and 0 <= se <= 1 and 0 <= ce <= 1:
                 s -= self.settings.energy_penalty * abs(se - ce)
+            key = _music_key(seed)
+            if key and key == _music_key(cand):
+                s += self.settings.key_bonus
         # DJ-Gedaechtnis: haeufig gehoerte Interpreten leicht bevorzugen (geklemmt).
         if self.stats is not None and ak:
             try:
@@ -174,20 +185,36 @@ class RadioProvider:
         cands = await self._candidates(seed)
         if not cands:
             return []
-        hard_ids, recent_artists, seen_ids = self._recent(history, current)
-        scored = [(self._score(t, w, seed, hard_ids, recent_artists, seen_ids), i, t)
-                  for i, (t, w) in enumerate(cands)]
-        scored = [row for row in scored if row[0] != float("-inf")]
-        # Deterministisch: Score absteigend, dann urspruengliche Reihenfolge.
-        scored.sort(key=lambda r: (-r[0], r[1]))
-        ranked = [t for _, _, t in scored]
-        if not ranked:
-            return []
-        if self.settings.use_llm and self.llm is not None and getattr(self.llm, "available", False):
+        ranked = await asyncio.to_thread(self._rank, cands, seed, history, current)
+        if ranked and self.settings.use_llm and self.llm is not None and self.llm.available:
             picked = await self._llm_pick(ranked[: self.settings.top_for_llm], seed, n)
             if picked:
                 return picked
         return ranked[:n]
+
+    async def recommend(self, pool: list[Track], current: Track | None, limit: int) -> list[Track]:
+        """Startseite aus dem Bibliothekspool, ohne weitere externe Suchen."""
+        history = await asyncio.to_thread(self.history.recent, 30) if self.history else []
+        candidates = [(t, 1.0) for t in pool]
+        ranked = await asyncio.to_thread(self._rank, candidates, self._seed(history, current),
+                                         history, current)
+        return ranked[:limit]
+
+    def _rank(self, cands: list[tuple[Track, float]], seed: Track | None,
+              history: list[Track], current: Track | None) -> list[Track]:
+        """Synchrone Statistikabfragen gemeinsam ausserhalb der Ereignisschleife."""
+        hard_ids, recent_artists = self._recent(history, current)
+        try:
+            likes = self.stats.liked_refs() if self.stats else set()
+        except Exception as exc:  # noqa: BLE001 – auch ohne Likes weiter
+            log.debug("Likes fehlen (%s)", exc.__class__.__name__)
+            likes = set()
+        scored = [(self._score(t, w, seed, hard_ids, recent_artists, likes), i, t)
+                  for i, (t, w) in enumerate(cands)]
+        scored = [row for row in scored if row[0] != float("-inf")]
+        # Deterministisch: Score absteigend, dann urspruengliche Reihenfolge.
+        scored.sort(key=lambda r: (-r[0], r[1]))
+        return [t for _, _, t in scored]
 
     async def _llm_pick(self, ranked: list[Track], seed: Track | None, n: int) -> list[Track] | None:
         """LLM waehlt aus den Top-Kandidaten; Fehler/Timeout -> None (= Scoring nutzen)."""

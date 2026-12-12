@@ -141,3 +141,18 @@ def test_synth_async_via_thread(monkeypatch, voice_file):
     t, _ = _make(monkeypatch, voice_file, binary=lambda text: _mono())
     clip = asyncio.run(t.synth_async("Hallo"))
     assert clip is not None and clip.pcm.shape[1] == 2
+
+
+def test_unvollstaendige_sprachdaten(monkeypatch, tmp_path):
+    import importlib.util
+    from types import SimpleNamespace
+    from djqwen.dj.tts import _has_piper_module
+
+    pkg = SimpleNamespace(origin=str(tmp_path / "__init__.py"))
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: pkg)
+    assert not _has_piper_module()
+    data = tmp_path / "espeak-ng-data"
+    data.mkdir()
+    for name in ("phondata", "phontab", "phonindex", "intonations"):
+        (data / name).touch()
+    assert _has_piper_module()

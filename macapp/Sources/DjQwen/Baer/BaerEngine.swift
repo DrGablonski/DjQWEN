@@ -80,7 +80,11 @@ final class BaerEngine {
         } else {
             audibleSeconds = 0
         }
-        let dropAt = playing ? store.lastDrop?.timeIntervalSinceReferenceDate : nil
+        var dropAt = playing ? store.lastDrop?.timeIntervalSinceReferenceDate : nil
+        // Reaktion auf eine Nutzergeste: wie ein Drop behandeln -> sofort jubeln, auch in der Pause.
+        if let r = BaerReactions.shared.date?.timeIntervalSinceReferenceDate, (now - r < 2) && r > (dropAt ?? 0) {
+            dropAt = r
+        }
         var section = "groove"
         if let d = dropAt, now - d >= 0, now - d < 6 { section = "drop" }
         else if audibleSeconds < 5 { section = fastE < 0.35 ? "calm" : "groove" }

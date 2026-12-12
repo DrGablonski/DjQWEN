@@ -14,9 +14,13 @@
 #   mac-build   Mac-App gegen das macOS-SDK kompilieren (xtool, nur Compile-Check)
 #   swift-e2e   echte App-Kernklassen (APIClient/Models/EventStream) unter Linux bauen und
 #               gegen einen laufenden Kern fahren (ci/swift-e2e)
+#   pack        gebuendelten Kern bauen (macapp/package/build-core.sh, PyInstaller-Onedir),
+#               dann Offline-Pruefung mit Token, lokaler Suche und Testton.
+#               Auf macOS laueft dieselbe Stufe nativ (kein xtool/taskset noetig).
 #
 # Umgebung (alles optional):
-#   DJQWEN_CI_JOBS         Swift-Parallelitaet (Standard 8; taskset auf so viele Kerne)
+#   DJQWEN_CI_JOBS         Swift-Parallelitaet (Standard 8; taskset auf so viele Kerne,
+#                          falls vorhanden – macOS hat kein taskset)
 #   DJQWEN_CI_PYTEST_JOBS  pytest-xdist-Workerzahl fuer py-unit (Standard 4; 0 = seriell)
 #   DJQWEN_CI_SWIFT_BIN    Swift-Toolchain   (Standard /root/swift-tc/swift-6.4.3-RELEASE-ubuntu24.04/usr/bin)
 #   DJQWEN_CI_XTOOL_BIN    xtool-Fakebin     (Standard /root/xtool/fakebin, liefert `codesign`)
@@ -30,7 +34,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$ROOT" || exit 1
 
 JOBS="${DJQWEN_CI_JOBS:-8}"
 SWIFT_BIN="${DJQWEN_CI_SWIFT_BIN:-/root/swift-tc/swift-6.4.3-RELEASE-ubuntu24.04/usr/bin}"
@@ -57,8 +61,8 @@ for arg in "$@"; do
     case "$arg" in
         --release) RELEASE=1 ;;
         --fail-fast) FAIL_FAST=1 ;;
-        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
-        setup|py-lint|py-unit|py-e2e|mac-build|swift-e2e) STAGES+=("$arg") ;;
+        -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+        setup|py-lint|py-unit|py-e2e|mac-build|swift-e2e|pack) STAGES+=("$arg") ;;
         *) echo "Unbekannte Stufe/Option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -74,27 +78,42 @@ log() { printf '%s[ci %s]%s %s\n' "$B" "$(date +%H:%M:%S)" "$N" "$*"; }
 
 # ------------------------------------------------------------------ Swift-Hilfen
 swift_env() {
+    if [ "$(uname -s)" = Darwin ]; then
+        SWIFT_BIN="${DJQWEN_CI_SWIFT_BIN:-$(dirname "$(xcrun --find swift)")}"
+        export PATH="$SWIFT_BIN:$PATH"
+        [ -x "$SWIFT_BIN/swift" ] || { log "Swift fehlt – Xcode installieren."; return 1; }
+        return 0
+    fi
     export PATH="$XTOOL_BIN:$SWIFT_BIN:$PATH"
     unset SDKROOT
     [ -x "$SWIFT_BIN/swift" ] || { log "Swift-Toolchain fehlt: $SWIFT_BIN"; return 1; }
 }
 
 # Nie zwei Swift-Builds gleichzeitig (RAM!): eigene Sperre + auf fremde Builds warten.
+# macOS hat weder flock(1) noch taskset(1) – dort laeuft der Build direkt; die
+# Parallelitaet regelt `swift build -j` selbst (im mac-build/stage_pack uebergeben).
 swift_locked() {
-    exec 9>"$SWIFT_LOCK"
-    if ! flock -n 9; then
-        log "warte auf Swift-Sperre $SWIFT_LOCK …"
-        flock 9
+    local locked=0 rc=0
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>"$SWIFT_LOCK"
+        if ! flock -n 9; then
+            log "warte auf Swift-Sperre $SWIFT_LOCK …"
+            flock 9 || return 1
+        fi
+        local waited=0
+        while pgrep -x swift-build >/dev/null 2>&1; do
+            [ $waited -eq 0 ] && log "fremder swift-build laeuft – warte (max. 60 min) …"
+            sleep 10; waited=$((waited + 10))
+            if [ $waited -ge 3600 ]; then log "fremder swift-build laeuft immer noch – Abbruch"; return 1; fi
+        done
+        locked=1
     fi
-    local waited=0
-    while pgrep -x swift-build >/dev/null; do
-        [ $waited -eq 0 ] && log "fremder swift-build laeuft – warte (max. 60 min) …"
-        sleep 10; waited=$((waited + 10))
-        if [ $waited -ge 3600 ]; then log "fremder swift-build laeuft immer noch – Abbruch"; return 1; fi
-    done
-    taskset -c "0-$((JOBS - 1))" "$@"
-    local rc=$?
-    flock -u 9
+    if command -v taskset >/dev/null 2>&1; then
+        taskset -c "0-$((JOBS - 1))" "$@" || rc=$?
+    else
+        "$@" || rc=$?
+    fi
+    if [ $locked -eq 1 ]; then flock -u 9; fi
     return $rc
 }
 
@@ -156,6 +175,10 @@ stage_mac_build() {
     local configs=(debug)
     [ $RELEASE -eq 1 ] && configs+=(release)
     for cfg in "${configs[@]}"; do
+        if [ "$(uname -s)" = Darwin ]; then
+            (cd macapp && swift build ${MAC_SCRATCH[@]+"${MAC_SCRATCH[@]}"} -c "$cfg" -j "$JOBS") || return 1
+            continue
+        fi
         log "macapp: swift build -c $cfg --swift-sdk arm64-apple-macosx -j $JOBS"
         (cd macapp && swift_locked swift build "${MAC_SCRATCH[@]}" -c "$cfg" --build-system native \
             --swift-sdk arm64-apple-macosx -j "$JOBS") || return 1
@@ -164,12 +187,21 @@ stage_mac_build() {
 
 stage_swift_e2e() {
     swift_env || return 1
-    log "ci/swift-e2e: swift build (Linux, nativ) -j $JOBS"
-    (cd ci/swift-e2e && swift_locked swift build "${E2E_SCRATCH[@]}" -j "$JOBS") || return 1
+    log "ci/swift-e2e: swift build (nativ) -j $JOBS"
+    (cd ci/swift-e2e && swift_locked swift build ${E2E_SCRATCH[@]+"${E2E_SCRATCH[@]}"} -j "$JOBS") || return 1
     local bin
-    bin="$(cd ci/swift-e2e && swift build "${E2E_SCRATCH[@]}" --show-bin-path)/DjQwenE2E"
+    bin="$(cd ci/swift-e2e && swift build ${E2E_SCRATCH[@]+"${E2E_SCRATCH[@]}"} --show-bin-path)/DjQwenE2E"
     [ -x "$bin" ] || { log "Binary fehlt: $bin"; return 1; }
     "$PY" ci/e2e/stack.py --workdir "$OUT/swift-e2e-work" -- "$bin"
+}
+
+stage_pack() {
+    local core="${DJQWEN_CORE_OUT:-$ROOT/macapp/build/core}/djqwen-core"
+    bash macapp/package/build-core.sh || return 1
+    [ -s "$core/Lizenzen.txt" ] || return 1
+    local py="${DJQWEN_CORE_VENV:-$ROOT/macapp/build/pack-venv}"
+    if [ -d "$py" ]; then py="$py/bin/python"; fi
+    "$py" ci/package_smoke.py "$core/djqwen-core" "$(sed -n 's/^version = "\([^"]*\)"/\1/p' pyproject.toml)"
 }
 
 # ------------------------------------------------------------------ Ablauf
@@ -183,10 +215,10 @@ for st in "${STAGES[@]}"; do
     "$fn" 2>&1 | tee "$OUT/$st.log"
     rc=${PIPESTATUS[0]}
     dt=$(( $(date +%s) - t0 ))
-    if [ $rc -eq 0 ] && [ -s "$OUT/$st.flaky" ]; then
+    if [ "$rc" -eq 0 ] && [ -s "$OUT/$st.flaky" ]; then
         RESULTS+=("$(printf '  %-10s %sOK%s    %4ds  (flaky, erst in der Wiederholung gruen: %s)' \
             "$st" "$G" "$N" "$dt" "$(paste -sd' ' "$OUT/$st.flaky")")")
-    elif [ $rc -eq 0 ]; then
+    elif [ "$rc" -eq 0 ]; then
         RESULTS+=("$(printf '  %-10s %sOK%s    %4ds' "$st" "$G" "$N" "$dt")")
     else
         RESULTS+=("$(printf '  %-10s %sFEHLER%s %4ds  (Code %d, Log: %s)' "$st" "$R" "$N" "$dt" "$rc" "$OUT/$st.log")")

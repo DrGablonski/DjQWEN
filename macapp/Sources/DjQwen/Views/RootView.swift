@@ -8,9 +8,10 @@ struct RootView: View {
     @AppStorage("ui.sidebarVisible") private var sidebarVisible = true
     @State private var path = NavigationPath()
     @State private var tint: Color?
+    @AppStorage(UIRouter.onboardingDoneKey) private var onboardingDone = false
 
     var body: some View {
-        @Bindable var store = store
+        @Bindable var router = UIRouter.shared
         ZStack {
             AmbientBackground(tint: tint, playing: store.isPlaying)
 
@@ -30,6 +31,17 @@ struct RootView: View {
         .background(WindowChrome())
         .animation(.smooth(duration: 0.3), value: sidebarVisible)
         .task(id: store.track?.ref ?? "") { await updateTint() }
+        .sheet(item: $router.sheet) { sheet in
+            Group {
+                switch sheet {
+                case .onboarding: OnboardingView()
+                case .seed: SeedPickerView()
+                }
+            }
+            .environment(store)
+            .tint(Theme.accent)
+        }
+        .onAppear { showOnboardingIfNew() }
         .onChange(of: store.selection) { path = NavigationPath() }
         .onReceive(NotificationCenter.default.publisher(for: .toggleSidebar)) { _ in
             sidebarVisible.toggle()
@@ -105,6 +117,16 @@ struct RootView: View {
         case .album(let a): AlbumDetailView(album: a)
         case .jellyfinPlaylist(let p): JellyfinPlaylistDetailView(playlist: p)
         case .localPlaylist(let name): LocalPlaylistDetailView(name: name)
+        }
+    }
+
+    /// Bereits eingerichtete Installationen nicht erneut fragen.
+    private func showOnboardingIfNew() {
+        guard !onboardingDone else { return }
+        if !AppConfig.jellyfinURL.isEmpty || !AppConfig.llmProfiles.isEmpty {
+            onboardingDone = true
+        } else {
+            UIRouter.shared.sheet = .onboarding
         }
     }
 

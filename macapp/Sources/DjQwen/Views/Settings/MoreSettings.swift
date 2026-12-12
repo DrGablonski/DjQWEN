@@ -110,6 +110,7 @@ struct LLMSettings: View {
         selectedID = profiles.first?.id
         AppConfig.llmProfiles = profiles
         AppConfig.activeLLMProfileID = activeID.isEmpty ? nil : activeID
+        store.sidecar.restart()
     }
 
     private func save() {
@@ -117,13 +118,13 @@ struct LLMSettings: View {
         for p in profiles {
             if !Keychain.set(keys[p.id], for: p.keychainAccount) { failed = true }
         }
-        AppConfig.llmProfiles = profiles
-        AppConfig.activeLLMProfileID = activeID.isEmpty ? nil : activeID
         if failed {
             note = "Mindestens ein Schlüssel konnte nicht gespeichert werden."
             noteIsError = true
             return
         }
+        AppConfig.llmProfiles = profiles
+        AppConfig.activeLLMProfileID = activeID.isEmpty ? nil : activeID
         store.sidecar.restart()
         note = "Gespeichert – Kern startet mit dem aktiven Profil neu."
         noteIsError = false
@@ -147,6 +148,7 @@ struct DJSettings: View {
     @State private var loaded = false
     @State private var loadError: String?
     @State private var moderation = true
+    @State private var style = "normal"
     @State private var every: Int = 1
     @State private var crossfade: Double = 6
     @State private var cacheLimitGB: Double = 10
@@ -161,6 +163,13 @@ struct DJSettings: View {
                 }
                 Section("Moderation") {
                     Toggle("DjQwen moderiert zwischen den Titeln", isOn: $moderation)
+                    Picker("Moderationsstil", selection: $style) {
+                        Text("Ausgewogen").tag("normal")
+                        Text("Ruhig").tag("ruhig")
+                        Text("Energisch").tag("energisch")
+                        Text("Kurz").tag("kurz")
+                    }
+                    .disabled(!moderation)
                     Stepper(value: $every, in: 1...10) {
                         Text(every == 1 ? "Bei jedem Übergang" : "Bei jedem \(every). Übergang")
                     }
@@ -210,6 +219,7 @@ struct DJSettings: View {
         do {
             let s = try await api.settings()
             moderation = s[ServerSettingKey.moderationEnabled]?.boolValue ?? moderation
+            style = s["moderation_style"]?.stringValue ?? style
             every = s[ServerSettingKey.moderationEvery]?.intValue ?? every
             crossfade = s[ServerSettingKey.crossfadeSeconds]?.doubleValue ?? crossfade
             if let bytes = s[ServerSettingKey.cacheLimitBytes]?.doubleValue, bytes > 0 {
@@ -226,6 +236,7 @@ struct DJSettings: View {
     private func apply() async {
         guard let api = store.api else { return }
         let changes: [String: JSONValue] = [
+            "moderation_style": .string(style),
             ServerSettingKey.moderationEnabled: .bool(moderation),
             ServerSettingKey.moderationEvery: .number(Double(every)),
             ServerSettingKey.crossfadeSeconds: .number(crossfade),
@@ -247,6 +258,7 @@ struct DJSettings: View {
 struct PathSettings: View {
     @Environment(AppStore.self) private var store
     @State private var python = UserDefaults.standard.string(forKey: AppConfig.Key.python) ?? ""
+    @State private var folder = UserDefaults.standard.string(forKey: "music.folder") ?? ""
     @State private var repo = UserDefaults.standard.string(forKey: AppConfig.Key.repo) ?? ""
     @State private var port = UserDefaults.standard.integer(forKey: AppConfig.Key.port)
     @State private var piperBin = UserDefaults.standard.string(forKey: AppConfig.Key.piperBin) ?? ""
@@ -265,10 +277,17 @@ struct PathSettings: View {
             } header: {
                 Text("Python-Kern")
             } footer: {
-                Text("Gestartet wird `<Python> -m djqwen serve --port <Port>`. Leer = Standard. "
+                Text("Leer lassen, um den mitgelieferten Kern zu verwenden. Ohne eingebetteten Kern wird der lokale Python-Interpreter verwendet. "
                      + "Umgebungsvariablen DJQWEN_PYTHON/DJQWEN_REPO/DJQWEN_PORT haben Vorrang.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            Section {
+                pathField("Musikordner", text: $folder, placeholder: "Kein Ordner ausgewählt", directory: true)
+            } header: {
+                Text("Lokale Musik")
+            } footer: {
+                Text("Der Kern darf Musik in diesem Ordner und seinen Unterordnern suchen und abspielen.")
             }
             Section {
                 pathField("Piper-Programm", text: $piperBin, placeholder: "piper (Homebrew/~/.local/bin wird gesucht)",
@@ -278,7 +297,7 @@ struct PathSettings: View {
             } header: {
                 Text("DJ-Stimme (Piper)")
             } footer: {
-                Text("Leer = automatisch. Ohne Piper moderiert DjQwen nur im Chat; der Status zeigt dann „TTS“ als gestört.")
+                Text("Leer = automatisch. Ohne Piper kannst du Musik und Chat weiter nutzen. Gesprochene Ansagen entfallen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -328,6 +347,14 @@ struct PathSettings: View {
 
     private func save() {
         let d = UserDefaults.standard
+        if port != 0 && !(1024...65535).contains(port) {
+            note = "Port muss zwischen 1024 und 65535 liegen."
+            noteIsError = true
+            return
+        }
+        if folder != (d.string(forKey: "music.folder") ?? "") {
+            d.set(folder, forKey: "music.folder")
+        }
         let py = python.trimmingCharacters(in: .whitespacesAndNewlines)
         let rp = repo.trimmingCharacters(in: .whitespacesAndNewlines)
         if py.isEmpty { d.removeObject(forKey: AppConfig.Key.python) } else { d.set(py, forKey: AppConfig.Key.python) }
@@ -338,12 +365,8 @@ struct PathSettings: View {
         }
         if port == 0 {
             d.removeObject(forKey: AppConfig.Key.port)
-        } else if (1024...65535).contains(port) {
-            d.set(port, forKey: AppConfig.Key.port)
         } else {
-            note = "Port muss zwischen 1024 und 65535 liegen."
-            noteIsError = true
-            return
+            d.set(port, forKey: AppConfig.Key.port)
         }
         if !FileManager.default.isExecutableFile(atPath: AppConfig.pythonPath) {
             note = "Achtung: \(AppConfig.pythonPath) ist nicht ausführbar."

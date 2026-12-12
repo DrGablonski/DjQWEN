@@ -69,7 +69,7 @@ def test_laufzeit_settings(tmp_path):
     cfg = Config.load(tmp_path / "x.toml", {"DJQWEN_DATA_DIR": str(tmp_path)})
     cfg.apply_runtime({"moderation_enabled": False, "crossfade_seconds": 3,
                        "cache_limit_bytes": "1000", "fremd": 1})
-    assert cfg.runtime_dict() == {"moderation_enabled": False, "moderation_every": 1,
+    assert cfg.runtime_dict() == {"moderation_enabled": False, "moderation_style": "normal", "moderation_every": 1,
                                   "crossfade_seconds": 3.0, "cache_limit_bytes": 1000}
 
 
@@ -78,3 +78,13 @@ def test_config_pfad(monkeypatch, tmp_path):
     monkeypatch.setattr("djqwen.config._is_mac", lambda: False)
     assert default_config_path({"XDG_CONFIG_HOME": str(tmp_path)}) == \
         tmp_path / "djqwen" / "config.toml"
+
+
+def test_app_entfernt_alte_profile_und_erlaubt_komma_im_pfad():
+    cfg = Config(jellyfin_url="http://alt", jellyfin_api_key="alt", llm_model="alt",
+                 llm_api_key="alt", llm_profiles=[{"name": "alt"}])
+    cfg.apply_env({"DJQWEN_APP_JELLYFIN": "1", "DJQWEN_APP_LLM": "1",
+                   "DJQWEN_MUSIC_FOLDER": "/Jazz, Soul", "DJQWEN_JELLYFIN_URL": "http://neu"})
+    assert not cfg.has_jellyfin and not cfg.jellyfin_api_key
+    assert not cfg.llm_profiles_list() and not cfg.llm_api_key
+    assert cfg.file_roots == ("/Jazz, Soul",)

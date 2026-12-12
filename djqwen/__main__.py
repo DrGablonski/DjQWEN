@@ -172,7 +172,8 @@ def cmd_play(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- diag
 def _line(label: str, state: bool | None, info: str = "") -> None:
     tag = {True: "OK  ", False: "FEHL", None: "HINW"}[state]
-    print(f"[{tag}] {label}" + (f": {info}" if info else ""))
+    from .redact import redact
+    print(f"[{tag}] {label}" + (f": {redact(info)}" if info else ""))
 
 
 async def _diag_services(cfg: Config) -> dict[str, tuple[bool | None, str]]:
@@ -208,8 +209,11 @@ async def _diag_services(cfg: Config) -> dict[str, tuple[bool | None, str]]:
 
 def diagnose(cfg: Config | None = None) -> bool:
     cfg = cfg or Config.load()
-    ok = True
+    from .app import youtube_health
+    yt = youtube_health(cfg)
+    ok = yt["ok"] is not False
     print(f"DjQwen-Diagnose (Python {sys.version.split()[0]})")
+    _line("YouTube", yt["ok"], yt["detail"])
     for module, feature in (("av", "Dekodierung (PyAV/FFmpeg)"), ("numpy", "Mixer"),
                             ("aiohttp", "API/HTTP"), ("yt_dlp", "YouTube"),
                             ("sounddevice", "Audioausgabe (PortAudio)"), ("PIL", "Cover")):

@@ -67,7 +67,7 @@ async def test_websocket_auth_und_erstes_state(harness):
     msg = await ws.receive(timeout=5)
     first = json.loads(msg.data)
     assert first["type"] == "state"
-    assert set(first["data"]["health"]) == {"audio", "jellyfin", "llm", "tts"}
+    assert set(first["data"]["health"]) == {"audio", "jellyfin", "llm", "tts", "youtube"}
     assert "bpm" in first["data"] and "cache_bytes" in first["data"]
     await ws.close()
     ws = await c.ws_connect("/api/v1/events", headers=harness.auth)
@@ -264,7 +264,7 @@ async def test_verlauf_und_statistik(harness):
 # --------------------------------------------------------------------------- Settings
 async def test_settings(harness):
     s = await harness.json("GET", "/settings")
-    assert set(s) == {"moderation_enabled", "moderation_every", "crossfade_seconds",
+    assert set(s) == {"moderation_enabled", "moderation_style", "moderation_every", "crossfade_seconds",
                       "cache_limit_bytes"}
     assert "token" not in json.dumps(s) and "key" not in json.dumps(s)
     s = await harness.json("PATCH", "/settings",
@@ -394,3 +394,15 @@ async def test_core_stop_bricht_downloads_ab(make_harness):
     assert yt is not None and not yt._shutdown.is_set()
     await h.core.stop()
     assert yt._shutdown.is_set()
+
+
+async def test_moderationsstil_und_youtube(harness, monkeypatch):
+    from djqwen.app import youtube_health
+    from djqwen.config import Config
+    monkeypatch.setattr("djqwen.app.shutil.which", lambda name: None)
+    assert youtube_health(Config(youtube_enabled=False))["ok"] is None
+    status = youtube_health(Config())
+    assert status["ok"] is False and "ffmpeg" in status["detail"] and "ffprobe" in status["detail"]
+    await harness.json("PATCH", "/settings", json={"moderation_style": "falsch"}, status=400)
+    out = await harness.json("PATCH", "/settings", json={"moderation_style": "ruhig"})
+    assert out["moderation_style"] == "ruhig"

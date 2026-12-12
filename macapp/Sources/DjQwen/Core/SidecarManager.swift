@@ -2,14 +2,24 @@ import AppKit
 import Foundation
 import Observation
 
-/// Startet und ueberwacht den Python-Kern: `<python> -m djqwen serve --port <p>`.
+/// Startet und ueberwacht den Python-Kern.
+///
+/// Zwei Wege, je nach Installation (Vorrangreihenfolge in `AppConfig`):
+/// - Gebuendelter Kern (eingebettete App): `Contents/Resources/core/djqwen-core
+///   serve --port <p>` – PyInstaller-Onedir aus `macapp/package/build-core.sh`,
+///   inklusive Python, Abhaengigkeiten, ffmpeg und Stimme. Ohne Installation.
+/// - Entwickler-Fallback: `<python> -m djqwen serve --port <p>` mit Repo als
+///   Arbeitsverzeichnis – wenn Env `DJQWEN_PYTHON`/`DJQWEN_REPO` oder die
+///   Einstellung „Python-Kern“ einen eigenen Interpreter setzen, oder wenn in
+///   der App kein gebuendelter Kern liegt.
 ///
 /// - Pro Start ein frisches Zufalls-Token (Env `DJQWEN_TOKEN`).
 /// - Secrets aus dem Schluesselbund als Env (`DJQWEN_JELLYFIN_API_KEY`, `DJQWEN_LLM_API_KEY`).
 /// - Health-Check (`GET /healthz`) beim Hochfahren und danach alle 5 s;
 ///   3 Fehlschlaege in Folge = haengt -> beenden und neu starten.
 /// - Crash-Neustart mit Backoff 1, 2, 4, 8, 16, 30 s; nach 60 s stabilem Lauf
-///   zaehlt der Zaehler wieder von vorn. Nach `maxRestarts` Versuchen: Fehlerzustand.
+///   zaehlt der Zaehler wieder von vorn. Nach `maxRestarts` Versuchen: Fehlerzustand
+///   (bei fehlenden Modulen und belegtem Port sofort).
 /// - Beim App-Ende wird der eigene Kindprozess beendet (SIGTERM, nach 2 s SIGKILL).
 @Observable
 @MainActor
@@ -120,8 +130,33 @@ final class SidecarManager {
         env["PYTHONUNBUFFERED"] = "1"
         env["DJQWEN_LOG_DIR"] = AppConfig.logDirectory.path
         env["PATH"] = AppConfig.extendedPATH(env["PATH"])
+        if !AppConfig.hasCoreOverride, let core = AppConfig.bundledCoreDirectory {
+            env["PATH"] = core.path + ":" + (env["PATH"] ?? "")
+        }
         if !AppConfig.piperBin.isEmpty { env["DJQWEN_PIPER_BIN"] = AppConfig.piperBin }
-        if !AppConfig.piperVoice.isEmpty { env["DJQWEN_PIPER_VOICE"] = AppConfig.piperVoice }
+        // Stimme: Nutzerauswahl vor der gebuendelten Standard-Stimme; ohne beides
+        // gilt der Kern-Default (leer = DJ bleibt stumm, siehe AGENTS.md).
+        if !AppConfig.piperVoice.isEmpty {
+            env["DJQWEN_PIPER_VOICE"] = AppConfig.piperVoice
+        } else if !AppConfig.hasCoreOverride, let bundled = AppConfig.bundledVoicePath {
+            env["DJQWEN_PIPER_VOICE"] = bundled
+        }
+        let defaults = UserDefaults.standard
+        if let folder = defaults.string(forKey: "music.folder") {
+            env["DJQWEN_MUSIC_FOLDER"] = folder
+        }
+        // Beim Entfernen eines Profils keine Schluessel aus TOML oder der Umgebung erben.
+        if defaults.object(forKey: AppConfig.Key.jellyfinURL) != nil {
+            env["DJQWEN_APP_JELLYFIN"] = "1"
+            env["DJQWEN_JELLYFIN_URL"] = nil
+            env["DJQWEN_JELLYFIN_API_KEY"] = nil
+        }
+        if defaults.object(forKey: AppConfig.Key.llmProfiles) != nil {
+            env["DJQWEN_APP_LLM"] = "1"
+            env["DJQWEN_LLM_BASE_URL"] = nil
+            env["DJQWEN_LLM_MODEL"] = nil
+            env["DJQWEN_LLM_API_KEY"] = nil
+        }
         // Nicht-geheime Verbindungsdaten (App ist hier die Quelle der Wahrheit).
         let jfURL = AppConfig.jellyfinURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !jfURL.isEmpty { env["DJQWEN_JELLYFIN_URL"] = jfURL }
@@ -162,19 +197,22 @@ final class SidecarManager {
         let gen = generation
         let port = AppConfig.port
         let token = Self.makeToken()
-        let python = AppConfig.pythonPath
+        let executable = AppConfig.pythonPath
         let repo = AppConfig.pythonRepo
+        let bundled = !AppConfig.hasCoreOverride && AppConfig.bundledCoreExecutable != nil
 
-        guard FileManager.default.isExecutableFile(atPath: python) else {
-            status = .failed("Python nicht gefunden: \(python) – Pfad in den Einstellungen prüfen.")
+        guard FileManager.default.isExecutableFile(atPath: executable) else {
+            status = .failed("Kern fehlt. Bitte die vollständige App installieren oder in „Kern & Pfade“ "
+                             + "einen Python-Interpreter mit DjQwen wählen. Gesucht: " + executable)
             return
         }
 
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: python)
-        p.arguments = ["-m", "djqwen", "serve", "--port", String(port)]
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = bundled ? ["serve", "--port", String(port)]
+                              : ["-m", "djqwen", "serve", "--port", String(port)]
         var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: repo, isDirectory: &isDir), isDir.boolValue {
+        if !bundled, FileManager.default.fileExists(atPath: repo, isDirectory: &isDir), isDir.boolValue {
             p.currentDirectoryURL = URL(fileURLWithPath: repo)
         }
         p.environment = environment(port: port, token: token)
@@ -190,7 +228,7 @@ final class SidecarManager {
         do {
             try p.run()
         } catch {
-            status = .failed("Kern nicht startbar: \(error.localizedDescription)")
+            status = .failed("Kern nicht startbar (\(executable)): \(error.localizedDescription)")
             return
         }
         process = p
@@ -216,7 +254,7 @@ final class SidecarManager {
                 return
             }
             if Date() > deadline {
-                status = .failed("Kern wurde nicht bereit (60 s). Log: \(AppConfig.logFile.path)")
+                status = .failed("Der Kern antwortet nach 60 Sekunden noch nicht. Bitte Port und Log prüfen.")
                 process?.terminate()        // terminationHandler ignoriert: Status bleibt failed
                 generation += 1
                 return
@@ -255,6 +293,24 @@ final class SidecarManager {
         }
     }
 
+    /// Nur bekannte Ursachen anzeigen. Keine ungefilterten Logzeilen in die Oberfläche kopieren.
+    private static func startupHint() -> String? {
+        guard let file = try? FileHandle(forReadingFrom: AppConfig.logFile) else { return nil }
+        defer { try? file.close() }
+        guard let end = try? file.seekToEnd() else { return nil }
+        try? file.seek(toOffset: end > 8192 ? end - 8192 : 0)
+        guard let data = try? file.readToEnd() else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+            .components(separatedBy: "==== DjQwen-Kern-Start").last ?? ""
+        if text.contains("No module named") || text.contains("ModuleNotFoundError") {
+            return "Python-Paket fehlt. Bitte die vollständige App installieren oder die Projektumgebung mit uv pip install -e . einrichten."
+        }
+        if text.lowercased().contains("address already in use") {
+            return "Der Port ist belegt. Bitte unter „Kern & Pfade“ einen freien Port wählen."
+        }
+        return nil
+    }
+
     private func processExited(generation gen: Int, code: Int32) {
         guard gen == generation, !quitting else { return }
         process = nil
@@ -262,12 +318,16 @@ final class SidecarManager {
         endpoint = nil
         UserDefaults.standard.removeObject(forKey: AppConfig.Key.childPID)
         onLost?()
+        let early = runningSince == nil
         if let since = runningSince, Date().timeIntervalSince(since) > 60 { crashCount = 0 }
         runningSince = nil
         crashCount += 1
-        guard crashCount <= maxRestarts else {
-            status = .failed("Kern abgestürzt (Code \(code)), \(maxRestarts) Neustarts erfolglos. "
-                + "Log: \(AppConfig.logFile.path)")
+        if early, let hint = Self.startupHint() {
+            status = .failed(hint)
+            return
+        }
+        guard crashCount <= (early ? 1 : maxRestarts) else {
+            status = .failed("Kern beendet (Code \(code)). Bitte Kernpfad, Port und Log prüfen.")
             return
         }
         status = .starting(attempt: crashCount)

@@ -86,7 +86,7 @@ struct PlaybackCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .option])
             Button("Wiederholen umschalten") { store.cycleRepeat() }
                 .keyboardShortcut("r", modifiers: [.command, .option])
-            Button("DJ-Modus an/aus") { store.setDJMode(!store.djMode) }
+            Button("DJ-Modus an/aus") { DJStart.toggle(store) }
                 .keyboardShortcut("d", modifiers: [.command, .option])
         }
         CommandGroup(after: .sidebar) {

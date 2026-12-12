@@ -197,11 +197,20 @@ struct TrackRow: View {
 struct TrackMenuItems: View {
     @Environment(AppStore.self) private var store
     let track: Track
+    var showPlay = true
 
     var body: some View {
-        Button { store.play(track, when: .now) } label: { Label("Jetzt spielen", systemImage: "play.fill") }
+        if showPlay {
+            Button { store.play(track, when: .now) } label: { Label("Jetzt spielen", systemImage: "play.fill") }
+        }
         Button { store.play(track, when: .next) } label: { Label("Als Nächstes", systemImage: "text.insert") }
         Button { store.play(track, when: .end) } label: { Label("Hinten anstellen", systemImage: "text.append") }
+        let liked = store.favorites.contains { $0.ref == track.ref }
+        Button {
+            store.like(track)
+        } label: {
+            Label(liked ? "Aus Favoriten entfernen" : "Gefällt mir", systemImage: liked ? "heart.slash" : "heart")
+        }
         Divider()
         Menu {
             if store.localPlaylists.isEmpty {
@@ -285,7 +294,7 @@ struct CoreUnavailableView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
                 Button("Log öffnen") { sidecar.openLog() }
-                Button("Einstellungen …") { store.selection = .settings }
+                Button("Einstellungen …") { UIRouter.shared.settings(.paths, in: store) }
             }
         }
     }
