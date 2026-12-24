@@ -1,0 +1,9 @@
+[package]
+name = "djqwen-modell"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Gemeinsame Datentypen und Schnittstellen aller DjQwen-Pakete"
+
+[dependencies]
+serde.workspace = true

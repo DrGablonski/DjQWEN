@@ -1,0 +1,28 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+djqwen-modell = { path = "crates/djqwen-modell" }
+djqwen-quellen = { path = "crates/djqwen-quellen" }
+djqwen-ton = { path = "crates/djqwen-ton" }
+djqwen-dj = { path = "crates/djqwen-dj" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+# Dekodieren und Analysieren sind ohne Optimierung zu langsam für Tests.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.djqwen-ton]
+opt-level = 2

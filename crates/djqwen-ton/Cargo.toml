@@ -1,0 +1,24 @@
+[package]
+name = "djqwen-ton"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Ton-Kern: Dekodieren, taktgenaues Mischen, Ausgabe und Klanganalyse"
+
+[dependencies]
+djqwen-modell.workspace = true
+ebur128 = "0.1"
+realfft = "3"
+rtrb = "0.4"
+rubato = "5"
+symphonia = { version = "0.6", default-features = false, features = [
+    "aac", "adpcm", "aiff", "alac", "flac", "id3v1", "id3v2", "isomp4", "mp3",
+    "ogg", "opt-simd", "pcm", "vorbis", "wav",
+] }
+symphonia-opus = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = "0.18"
+
+[dev-dependencies]
+djqwen-quellen.workspace = true

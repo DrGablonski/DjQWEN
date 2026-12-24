@@ -1,0 +1,29 @@
+[package]
+name = "djqwen-baer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "DJ-Bär: Clips als HEVC mit Alpha und die Anzeige am Pult"
+
+[[bin]]
+name = "baer-packen"
+path = "src/bin/baer_packen/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = "0.3.2"
+# Core Media ist bei diesen beiden nicht voreingestellt.
+objc2-av-foundation = { version = "0.3.2", features = ["objc2-core-media", "block2"] }
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = { version = "0.3.2", features = ["objc2-io-surface"] }
+objc2-foundation = "0.3.2"
+objc2-io-surface = "0.3.2"
+objc2-quartz-core = "0.3.2"
+objc2-video-toolbox = { version = "0.3.2", features = ["objc2-core-media", "objc2-core-video", "block2"] }
+png = "0.17"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-metal = "0.3.2"

@@ -74,6 +74,31 @@ Der Workflow läuft manuell oder für ein zur Projektversion passendes Tag wie
 `v0.3.0`. Er lädt das ZIP als Build-Artefakt hoch. Es gibt keine automatische
 Veröffentlichung als GitHub-Release.
 
+## Rust-App
+
+Unter `crates/` liegt eine zweite, eigenständige Mac-App (Rust, AppKit). Sie braucht
+weder den Python-Kern noch `macapp/`. Logik, Quellen und Ton lassen sich auch unter
+Linux prüfen:
+
+```bash
+ci/run.sh rust-lint rust-test
+```
+
+Gebaut wird auf dem Mac; die Skripte unter `crates/djqwen-app/scripts` laufen auf dem
+Entwicklungsrechner und erreichen ihn per SSH (`DJQ_SSH_CONFIG`, `DJQ_MAC`).
+
+```bash
+crates/djqwen-app/scripts/mac-bauen.sh                 # Vorschau nach /Applications
+DJQ_FASSUNG=pruef crates/djqwen-app/scripts/mac-bauen.sh
+crates/djqwen-app/scripts/pruefen-mac.sh               # Selbsttests und Bilder, lautlos
+DJQ_FASSUNG=fertig crates/djqwen-app/scripts/mac-bauen.sh
+```
+
+`pruef` ist die Kopie für Prüfläufe: eigene Kennung, kein Dock-Symbol, keine
+Medientasten. Die Endfassung (`DjQwen.app` samt DMG) liegt danach auf dem Mac unter
+`~/Library/Caches/DjQwenVorschau/fertig` und wird nicht installiert. Eine Vorschau, die
+gerade benutzt wird, ersetzt das Bauskript nicht.
+
 ## Entwicklung
 
 ```bash

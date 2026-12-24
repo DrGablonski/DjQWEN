@@ -17,6 +17,9 @@
 #   pack        gebuendelten Kern bauen (macapp/package/build-core.sh, PyInstaller-Onedir),
 #               dann Offline-Pruefung mit Token, lokaler Suche und Testton.
 #               Auf macOS laueft dieselbe Stufe nativ (kein xtool/taskset noetig).
+#   rust-lint   Rust-App (crates/): rustfmt --check + clippy ohne Warnungen
+#   rust-test   Rust-App: cargo test ueber alle Pakete
+#               (beide nur auf Wunsch, nicht im Standardlauf; CARGO_TARGET_DIR wird beachtet)
 #
 # Umgebung (alles optional):
 #   DJQWEN_CI_JOBS         Swift-Parallelitaet (Standard 8; taskset auf so viele Kerne,
@@ -61,8 +64,8 @@ for arg in "$@"; do
     case "$arg" in
         --release) RELEASE=1 ;;
         --fail-fast) FAIL_FAST=1 ;;
-        -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
-        setup|py-lint|py-unit|py-e2e|mac-build|swift-e2e|pack) STAGES+=("$arg") ;;
+        -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+        setup|py-lint|py-unit|py-e2e|mac-build|swift-e2e|pack|rust-lint|rust-test) STAGES+=("$arg") ;;
         *) echo "Unbekannte Stufe/Option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -193,6 +196,17 @@ stage_swift_e2e() {
     bin="$(cd ci/swift-e2e && swift build ${E2E_SCRATCH[@]+"${E2E_SCRATCH[@]}"} --show-bin-path)/DjQwenE2E"
     [ -x "$bin" ] || { log "Binary fehlt: $bin"; return 1; }
     "$PY" ci/e2e/stack.py --workdir "$OUT/swift-e2e-work" -- "$bin"
+}
+
+stage_rust_lint() {
+    command -v cargo >/dev/null || { log "cargo fehlt (https://rustup.rs)"; return 1; }
+    cargo fmt --all --check || return 1
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+}
+
+stage_rust_test() {
+    command -v cargo >/dev/null || { log "cargo fehlt (https://rustup.rs)"; return 1; }
+    cargo test --locked --workspace
 }
 
 stage_pack() {
